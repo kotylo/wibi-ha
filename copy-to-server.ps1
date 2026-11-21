@@ -94,8 +94,13 @@ if (-not (Test-Path -LiteralPath $sourcePath -PathType Container)) {
 $deploymentId = "{0}-{1}" -f (Get-Date -Format "yyyyMMdd-HHmmss"), ([guid]::NewGuid().ToString("N").Substring(0, 8))
 $temporaryRoot = Join-Path ([IO.Path]::GetTempPath()) "wibi-ha-$deploymentId"
 $stagedComponent = Join-Path $temporaryRoot "wibi"
-$remoteStagingRoot = "/tmp/wibi-ha-$deploymentId"
-$remoteBackupPath = "$customComponentsPath/.wibi-backup-$deploymentId"
+# Home Assistant scans hidden directories too; backups must live outside
+# custom_components or their duplicate manifests can break discovery.
+$remoteDeploymentRoot = "$customComponentsPath/../.wibi-deployments"
+# Keep staging beside the destination so installation uses a same-filesystem
+# rename, including when Home Assistant's config is on a separate mount.
+$remoteStagingRoot = "$customComponentsPath/.wibi-staging-$deploymentId"
+$remoteBackupPath = "$remoteDeploymentRoot/backup-$deploymentId"
 $remoteTarget = "$serverUser@$serverHost"
 $deployed = $false
 
@@ -137,7 +142,21 @@ staged_component="$staging_root/wibi"
 
 test -d "$custom_components"
 test -f "$staged_component/manifest.json"
+test -f "$staged_component/__init__.py"
 python3 -m json.tool "$staged_component/manifest.json" >/dev/null
+mkdir -p -- "$(dirname -- "$backup_path")"
+
+# Preserve backups made by earlier versions without exposing duplicate
+# integration manifests to Home Assistant's component discovery.
+for legacy_backup in "$custom_components"/.wibi-backup-*; do
+    [ -d "$legacy_backup" ] || continue
+    legacy_target="$(dirname -- "$backup_path")/$(basename -- "$legacy_backup")"
+    if [ -e "$legacy_target" ]; then
+        printf 'Backup already exists at %s; refusing to overwrite it\n' "$legacy_target" >&2
+        exit 1
+    fi
+    mv -- "$legacy_backup" "$legacy_target"
+done
 
 had_previous=false
 if [ -e "$destination" ]; then

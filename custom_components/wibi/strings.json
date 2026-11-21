@@ -45,7 +45,9 @@
         "menu_options": {
           "notifications": "Notification settings",
           "test_event": "Send test message",
-          "custom_test_event": "Send test message (customized)"
+          "custom_test_event": "Send test message (customized)",
+          "doctor_visit": "School notices and translation",
+          "notice_letter": "School notice greetings and closings"
         }
       },
       "custom_test_event": {
@@ -64,10 +66,51 @@
         "data": {
           "persistent_notifications": "Show persistent notifications"
         }
+      },
+      "notice_letter": {
+        "title": "School notice greetings and closings",
+        "description": "Add one option per row. Times use Home Assistant’s local clock. Empty lists fall back to other greetings or the defaults.",
+        "data": {
+          "header_morning": "Morning greetings · before 11:00",
+          "header_day": "Daytime greetings · 11:00 to 16:59",
+          "header_evening": "Evening greetings · from 17:00",
+          "header_other": "Any-time greetings",
+          "footers": "Closings"
+        },
+        "data_description": {
+          "footers": "End a closing with {signature_placeholder} to put the parent’s name on a separate line."
+        }
+      },
+      "doctor_visit": {
+        "title": "School notices and translation",
+        "description": "Use {child_placeholder} once in each wording. Dated messages also need {day_placeholder}. For a known time, include {time_placeholder} for Arzttermin or {pickup_placeholder} for pickup. Optional placeholders are {letter_placeholders}.",
+        "data": {
+          "doctor_template": "Arzttermin · arrival time known",
+          "doctor_unknown_template": "Arzttermin · arrival time unknown",
+          "pickup_template": "Late pickup · pickup time known",
+          "pickup_unknown_template": "Late pickup · pickup time unknown",
+          "source_language": "Language you write in",
+          "target_language": "Translate into",
+          "llm_script": "Translation script",
+          "response_path": "Script response field",
+          "doctor_date_template": "Arzttermin · future day, time known",
+          "doctor_date_unknown_template": "Arzttermin · future day, time unknown",
+          "pickup_date_template": "Late pickup · future day, time known",
+          "pickup_date_unknown_template": "Late pickup · future day, time unknown"
+        },
+        "data_description": {
+          "llm_script": "Choose a script that accepts prompt and returns a response.",
+          "response_path": "Use data for the Codex/Gemini script. For nested responses use a dotted path such as result.text."
+        }
       }
     },
     "error": {
-      "invalid_event_yaml": "Enter valid YAML containing a non-empty event_type and a data mapping"
+      "invalid_event_yaml": "Enter valid YAML containing a non-empty event_type and a data mapping",
+      "invalid_response_path": "Enter a response field or a dotted path such as result.text.",
+      "missing_language": "Enter a language.",
+      "invalid_notice_template": "Use exactly the placeholders indicated for this message and time choice.",
+      "invalid_notice_greeting": "Enter greeting text without placeholders.",
+      "invalid_notice_closing": "Enter closing text with the optional signature placeholder at the end."
     }
   }
 }

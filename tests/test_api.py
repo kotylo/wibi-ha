@@ -41,6 +41,58 @@ api = _load_api()
 class WibiMessageApiTests(unittest.IsolatedAsyncioTestCase):
     """Verify direct-answer records are included in message retrieval."""
 
+    async def test_parent_delivery_contract(self):
+        client = api.WibiClient(object(), {"token": "token"})
+        client._async_request = AsyncMock(
+            side_effect=[[{"teacherId": "teacher"}], {"id": "message"}, None]
+        )
+        self.assertEqual(
+            await client.async_get_class_teachers("c"), [{"teacherId": "teacher"}]
+        )
+        self.assertEqual(
+            await client.async_send_parent_message(
+                school_id="s",
+                class_id="c",
+                pupil_id="p",
+                topic="Arzttermin",
+                body="Mia & Max\n<10:30>",
+                teacher_ids=["teacher"],
+                all_selected=False,
+            ),
+            "message",
+        )
+        roster, draft, delivery = client._async_request.await_args_list
+        self.assertEqual(roster.args, ("GET", "/api/SchoolClasses/c/Teachers"))
+        self.assertEqual(draft.args, ("POST", "/tables/Messages"))
+        self.assertEqual(
+            draft.kwargs["json_body"]["content"], "Mia &amp; Max<br>&lt;10:30&gt;"
+        )
+        self.assertEqual(draft.kwargs["json_body"]["recipientsType"], "NotAll")
+        self.assertEqual(
+            delivery.args, ("POST", "/api/Messages/message/Pupils/p/TeacherRecipients")
+        )
+        self.assertEqual(delivery.kwargs["json_body"], ["teacher"])
+
+    async def test_failed_delivery_identifies_created_message_without_retry(self):
+        client = api.WibiClient(object(), {"token": "token"})
+        client._async_request = AsyncMock(
+            side_effect=[
+                {"id": "message123"},
+                api.WibiConnectionError("timeout"),
+            ]
+        )
+        with self.assertRaisesRegex(api.WibiError, "message123"):
+            await client.async_send_parent_message(
+                school_id="s",
+                class_id="c",
+                pupil_id="p",
+                topic="Arzttermin",
+                body="10:30",
+                teacher_ids=["teacher"],
+                all_selected=True,
+            )
+        self.assertEqual(client._async_request.await_count, 2)
+
     async def test_get_messages_attaches_direct_replies(self) -> None:
         client = api.WibiClient(object(), {"token": "token"})
         client._async_request = AsyncMock(

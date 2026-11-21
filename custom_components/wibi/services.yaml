@@ -1,3 +1,110 @@
+get_doctor_visit:
+  name: Prepare school notice
+  description: Get active children, notice templates, school days, greeting and closing, the signed-in parent's name, cooldown, half-hour slots, and current teachers.
+  fields:
+    pupil_id:
+      name: Pupil ID
+      selector:
+        text:
+    class_id:
+      name: Class ID
+      selector:
+        text:
+
+set_notice_parent_name:
+  name: Save my school notice signature
+  description: Override your Home Assistant display name for school notices. Clear the field to use your display name again.
+  fields:
+    name:
+      name: Parent name
+      required: true
+      selector:
+        text:
+
+translate_doctor_visit:
+  name: Translate school notice draft
+  description: Translate the draft for review. Supply the selected notice type to compose from free text and return the suggested kind, time, school day (ISO date), and template.
+  fields:
+    template:
+      name: Draft
+      description: With a selected notice type, enter a draft in your own words. Template-only calls use the original translation mode and require the wording's placeholders.
+      required: true
+      selector:
+        text:
+          multiline: true
+    kind:
+      name: Selected notice type
+      selector:
+        select:
+          options: ["doctor_visit", "late_pickup"]
+    time:
+      name: Selected time
+      description: For free-text composition, pass a half-hour slot from 08:00 through 17:30 or unknown.
+      selector:
+        text:
+    day:
+      name: Selected school day
+      selector:
+        date:
+
+send_doctor_visit:
+  name: Send Arzttermin
+  description: Send a parent message to the selected child's current teachers. The configured template and all active teachers are used by default.
+  fields:
+    arrival_time:
+      name: School arrival time
+      selector: &notice_time_selector
+        select:
+          mode: dropdown
+          options: ["unknown", "08:00", "08:30", "09:00", "09:30", "10:00", "10:30", "11:00", "11:30", "12:00", "12:30", "13:00", "13:30", "14:00", "14:30", "15:00", "15:30", "16:00", "16:30", "17:00", "17:30"]
+    day: &notice_day
+      name: School day
+      description: Select a weekday from today through six days ahead. Omit for the undated wording.
+      selector:
+        date:
+    pupil_id: &notice_pupil_id
+      name: Pupil ID
+      description: Required when there are multiple children. Use Prepare school notice to list them.
+      selector:
+        text:
+    class_id: &notice_class_id
+      name: Class ID
+      description: Select the current class if the same child has multiple entries.
+      selector:
+        text:
+    teacher_ids: &notice_teacher_ids
+      name: Selected teacher IDs
+      description: Omit to send to all active teachers in this class.
+      selector:
+        text:
+          multiple: true
+    template: &notice_template
+      name: Reviewed wording
+      description: Optional edited or translated wording using the placeholders for the selected notice and time.
+      selector:
+        text:
+          multiline: true
+    expected_message: &notice_expected_message
+      name: Expected preview
+      description: If supplied, the rendered message must exactly match this preview to send.
+      selector:
+        text:
+          multiline: true
+
+send_late_pickup:
+  name: Send late pickup notice
+  description: Tell the selected child's current teachers that pickup will be later than planned.
+  fields:
+    pickup_time:
+      name: Pickup time
+      selector: *notice_time_selector
+    day: *notice_day
+    pupil_id: *notice_pupil_id
+    class_id: *notice_class_id
+    teacher_ids: *notice_teacher_ids
+    template: *notice_template
+    expected_message: *notice_expected_message
+
 get_messages:
   name: Get messages
   description: Return every current WiBi message and its direct-answer replies, including plain-text content for TTS.

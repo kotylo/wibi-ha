@@ -27,6 +27,13 @@ from .const import (
     DOMAIN,
     SSO_LOGIN_URL,
 )
+from .notice_templates import (
+    LETTER_DEFAULTS,
+    TEMPLATE_FIELDS,
+    letter_entries,
+    notice_options,
+    validate_template,
+)
 from .notifications import (
     DEFAULT_CUSTOM_TEST_EVENT,
     async_fire_custom_test_event,
@@ -132,7 +139,7 @@ class WibiConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
 
 class WibiOptionsFlowHandler(config_entries.OptionsFlowWithReload):
-    """Manage WiBi notification options."""
+    """Manage WiBi integration options."""
 
     async def async_step_init(
         self, _user_input: dict[str, Any] | None = None
@@ -140,7 +147,103 @@ class WibiOptionsFlowHandler(config_entries.OptionsFlowWithReload):
         """Show WiBi configuration and test actions."""
         return self.async_show_menu(
             step_id="init",
-            menu_options=["notifications", "test_event", "custom_test_event"],
+            menu_options=[
+                "doctor_visit",
+                "notice_letter",
+                "notifications",
+                "test_event",
+                "custom_test_event",
+            ],
+        )
+
+    async def async_step_doctor_visit(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Configure the Arzttermin wording and translation script contract."""
+        options = dict(self.config_entry.options)
+        values = notice_options(options)
+        errors = {}
+        if user_input is not None:
+            # The optional entity selector is omitted when the script is cleared.
+            options.pop("llm_script", None)
+            values.pop("llm_script", None)
+            values.update(user_input)
+            for option, (time_field, dated) in TEMPLATE_FIELDS.items():
+                try:
+                    validate_template(values[option], time_field, dated)
+                except ValueError:
+                    errors[option] = "invalid_notice_template"
+            if any(
+                not key.strip() or key != key.strip()
+                for key in values["response_path"].split(".")
+            ):
+                errors["response_path"] = "invalid_response_path"
+            for key in ("source_language", "target_language"):
+                if not values[key].strip():
+                    errors[key] = "missing_language"
+            if not errors:
+                return self.async_create_entry(data={**options, **user_input})
+
+        schema = {
+            **{
+                vol.Required(option, default=values[option]): selector.TextSelector(
+                    selector.TextSelectorConfig(multiline=True)
+                )
+                for option in TEMPLATE_FIELDS
+            },
+            vol.Required("source_language", default=values["source_language"]): str,
+            vol.Required("target_language", default=values["target_language"]): str,
+            vol.Optional("llm_script"): selector.EntitySelector(
+                selector.EntitySelectorConfig(domain="script")
+            ),
+            vol.Required("response_path", default=values["response_path"]): str,
+        }
+        return self.async_show_form(
+            step_id="doctor_visit",
+            data_schema=self.add_suggested_values_to_schema(vol.Schema(schema), values),
+            description_placeholders={
+                "child_placeholder": "{child_name}",
+                "time_placeholder": "{arrival_time}",
+                "pickup_placeholder": "{pickup_time}",
+                "day_placeholder": "{day}",
+                "letter_placeholders": "{header}, {footer}, {name}",
+            },
+            errors=errors,
+        )
+
+    async def async_step_notice_letter(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Configure greeting and closing lists for school notices."""
+        options = dict(self.config_entry.options)
+        values = notice_options(options)
+        errors = {}
+        if user_input is not None:
+            values.update(user_input)
+            entries = {}
+            for key in LETTER_DEFAULTS:
+                try:
+                    entries[key] = letter_entries(values[key], footer=key == "footers")
+                except ValueError:
+                    errors[key] = (
+                        "invalid_notice_closing"
+                        if key == "footers"
+                        else "invalid_notice_greeting"
+                    )
+            if not errors:
+                return self.async_create_entry(data={**options, **entries})
+
+        text_list = selector.TextSelector(selector.TextSelectorConfig(multiple=True))
+        return self.async_show_form(
+            step_id="notice_letter",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(key, default=values[key]): text_list
+                    for key in LETTER_DEFAULTS
+                }
+            ),
+            description_placeholders={"signature_placeholder": "{name}"},
+            errors=errors,
         )
 
     async def async_step_notifications(
@@ -148,7 +251,9 @@ class WibiOptionsFlowHandler(config_entries.OptionsFlowWithReload):
     ) -> ConfigFlowResult:
         """Set whether persistent notifications are created."""
         if user_input is not None:
-            return self.async_create_entry(data=user_input)
+            return self.async_create_entry(
+                data={**self.config_entry.options, **user_input}
+            )
 
         return self.async_show_form(
             step_id="notifications",

@@ -64,3 +64,6 @@ __pycache__/
 htmlcov/
 .mypy_cache/
 .ruff_cache/
+
+# Local/private automation files
+/private/

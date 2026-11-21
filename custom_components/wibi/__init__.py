@@ -5,7 +5,6 @@ from __future__ import annotations
 from datetime import datetime
 from functools import partial
 import logging
-from pathlib import Path
 
 import voluptuous as vol
 
@@ -46,6 +45,8 @@ from .const import (
     TOKEN_REFRESH_INTERVAL,
 )
 from .coordinator import WibiDataUpdateCoordinator
+from .doctor_services import async_register_doctor_services
+from .frontend import async_register_frontend
 from .notifications import WibiMessageNotifier
 
 _LOGGER = logging.getLogger(__name__)
@@ -55,6 +56,7 @@ type WibiConfigEntry = ConfigEntry[WibiDataUpdateCoordinator]
 
 async def async_setup_entry(hass: HomeAssistant, entry: WibiConfigEntry) -> bool:
     """Set up WiBi and validate its persisted authentication token."""
+    await async_register_frontend(hass)
     client = WibiClient(async_get_clientsession(hass), entry.data[CONF_AUTH])
 
     try:
@@ -71,6 +73,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: WibiConfigEntry) -> bool
     entry.runtime_data = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     _async_register_services(hass, entry, coordinator)
+    async_register_doctor_services(hass, entry)
     async_register_calendar_services(hass)
     notifier = WibiMessageNotifier(
         hass,

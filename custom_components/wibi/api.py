@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Mapping
 from datetime import UTC, datetime
+from html import escape
 import logging
 from typing import Any
 from urllib.parse import parse_qs, quote, urlparse
@@ -124,6 +125,68 @@ class WibiClient:
         ):
             raise WibiError("WiBi returned an unexpected inventory response")
         return response
+
+    async def async_get_class_teachers(self, class_id: str) -> list[dict[str, Any]]:
+        """Return the current class roster used by the parent message composer."""
+        response = await self._async_request(
+            "GET",
+            f"/api/SchoolClasses/{quote(class_id, safe='')}/Teachers",
+            headers=self._auth_headers(),
+        )
+        if not isinstance(response, list) or not all(
+            isinstance(t, dict) for t in response
+        ):
+            raise WibiError("WiBi returned an unexpected class roster")
+        return response
+
+    async def async_send_parent_message(
+        self,
+        *,
+        school_id: str,
+        class_id: str,
+        pupil_id: str,
+        topic: str,
+        body: str,
+        teacher_ids: list[str],
+        all_selected: bool,
+    ) -> str:
+        """Create the message, then deliver it to explicit teacher IDs once."""
+        message = await self._async_request(
+            "POST",
+            "/tables/Messages",
+            headers=self._auth_headers(),
+            json_body={
+                "schoolId": school_id,
+                "schoolClassId": class_id,
+                "messageType": "Undefined",
+                "topic": topic,
+                "content": escape(body).replace("\n", "<br>"),
+                "messageProperties": "{}",
+                "instantMessagesAllowed": True,
+                "recipientsType": "All" if all_selected else "NotAll",
+            },
+        )
+        if not isinstance(message, dict) or not message.get("id"):
+            raise WibiError("WiBi did not return a message ID")
+        message_id = str(message["id"])
+        try:
+            await self._async_request(
+                "POST",
+                f"/api/Messages/{quote(message_id, safe='')}/Pupils/"
+                f"{quote(pupil_id, safe='')}/TeacherRecipients",
+                params={"sendAbsenceNotifications": "true"},
+                headers=self._auth_headers(),
+                json_body=teacher_ids,
+                expect_body=False,
+            )
+        except WibiAuthenticationError:
+            raise
+        except WibiError as error:
+            raise WibiError(
+                f"Delivery of message {message_id} could not be confirmed. "
+                "Check sent messages in WiBi before trying again."
+            ) from error
+        return message_id
 
     async def async_get_messages(
         self, school_class_id: str, pupil_id: str | None = None
@@ -433,7 +496,8 @@ class WibiClient:
         *,
         params: Mapping[str, str] | None = None,
         headers: Mapping[str, str] | None = None,
-        json_body: Mapping[str, Any] | None = None,
+        json_body: Mapping[str, Any] | list[str] | None = None,
+        expect_body: bool = True,
         authentication_statuses: set[int] | None = None,
     ) -> Any:
         request_headers = {API_VERSION_HEADER: API_VERSION}
@@ -455,6 +519,8 @@ class WibiClient:
                         path,
                         response.status,
                     )
+                    if not expect_body and 200 <= response.status < 300:
+                        return None
                     return await self._async_decode_response(
                         response, authentication_statuses or {401, 403}
                     )
