@@ -40,6 +40,10 @@ def load_actions():
     ):
         setattr(constants, key, "Wibi" if key == "APPLICATION_TYPE" else "wibi")
     modules["homeassistant.helpers.config_validation"].string = str
+    modules["homeassistant.helpers.config_validation"].ensure_list = lambda value: (
+        value if isinstance(value, list) else [value]
+    )
+    modules["homeassistant.helpers.config_validation"].boolean = bool
     modules["homeassistant.util"].dt = SimpleNamespace(
         now=lambda: datetime(2030, 5, 16, 9)
     )
@@ -166,6 +170,41 @@ class DoctorVisitTests(DoctorVisitFixture, unittest.IsolatedAsyncioTestCase):
             "Riley", self.client.async_send_parent_message.await_args.kwargs["body"]
         )
 
+    async def school_free(self, **data):
+        handler, schema = self.handlers["set_school_free_days"]
+        return await handler(SimpleNamespace(data=schema(data), context=self.context))
+
+    async def test_school_free_days_are_remembered_and_block_notices(self):
+        saved = await self.school_free(
+            dates=["2030-05-21", "2030-05-20"], note="Reminder: schulfrei"
+        )
+        self.assertEqual(
+            saved["school_free_days"],
+            [
+                {"date": "2030-05-20", "note": "Reminder: schulfrei"},
+                {"date": "2030-05-21", "note": "Reminder: schulfrei"},
+            ],
+        )
+        days = {d["date"]: d for d in (await self.call("get"))["days"]}
+        self.assertTrue(days["2030-05-20"]["school_free"])
+        self.assertEqual(days["2030-05-20"]["note"], "Reminder: schulfrei")
+        self.assertNotIn("school_free", days["2030-05-22"])
+        with self.assertRaisesRegex(ValueError, "no school"):
+            await self.call("send", arrival_time="10:00", day="2030-05-20")
+        self.client.async_send_parent_message.assert_not_awaited()
+        await self.school_free(dates="2030-05-20", school_free=False)
+        days = {d["date"]: d for d in (await self.call("get"))["days"]}
+        self.assertNotIn("school_free", days["2030-05-20"])
+        self.assertTrue(days["2030-05-21"]["school_free"])
+        await self.call("send", arrival_time="10:00", day="2030-05-20")
+        self.client.async_send_parent_message.assert_awaited_once()
+
+    async def test_school_free_days_reject_bad_or_past_dates(self):
+        for dates in (["20.05.2030"], ["2030-05-15"], ["2031-06-01"]):
+            with self.subTest(dates=dates), self.assertRaises(ValueError):
+                await self.school_free(dates=dates)
+        self.assertNotIn("school_free_days", self.entry.data)
+
     async def test_invalid_inputs_never_create_a_message(self):
         for change in (
             {"arrival_time": "25:30"},
@@ -234,6 +273,22 @@ class DoctorVisitTests(DoctorVisitFixture, unittest.IsolatedAsyncioTestCase):
                     else:
                         self.assertIn(time, expected)
 
+    async def test_picker_covers_a_month_and_accepts_later_weeks(self):
+        days = (await self.call("get"))["days"]
+        self.assertEqual(len(days), 31)
+        self.assertEqual(days[0]["date"], "2030-05-16")
+        self.assertEqual(days[-1]["date"], "2030-06-15")
+        template = "{child_name} am {day}."
+        await self.call(
+            "send",
+            template=template,
+            expected_message="Casey am Montag, 10.06..",
+            day="2030-06-10",
+            teacher_ids=["t2"],
+        )
+        payload = self.client.async_send_parent_message.await_args.kwargs
+        self.assertEqual(payload["body"], "Casey am Montag, 10.06..")
+
     async def test_names_follow_authenticated_user(self):
         for user, name in (("one", "Taylor"), ("two", "Morgan")):
             self.context.user_id = user
@@ -291,7 +346,7 @@ class DoctorVisitTests(DoctorVisitFixture, unittest.IsolatedAsyncioTestCase):
     async def test_dates_and_duplicate_placeholders(self):
         for data in (
             {"day": "2030-05-18"},
-            {"day": "2030-05-23"},
+            {"day": "2030-06-17"},
             {"day": "2030-05-15"},
             {"day": "2030-05-17", "template": "{child_name}"},
             {"template": "{child_name} {child_name}"},
@@ -404,7 +459,7 @@ class DoctorVisitTests(DoctorVisitFixture, unittest.IsolatedAsyncioTestCase):
             {"time": "15:15"},
             {"time": "15:00"},
             {"day": "2030-05-18"},
-            {"day": "2030-05-23"},
+            {"day": "2030-06-17"},
             {"day": None},
             {"template": "{child_name} {header} {footer}"},
             {"template": valid["template"] + " {name}"},

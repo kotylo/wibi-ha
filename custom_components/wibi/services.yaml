@@ -21,6 +21,29 @@ set_notice_parent_name:
       selector:
         text:
 
+set_school_free_days:
+  name: Remember school-free days
+  description: Mark weekdays without school so the notice card shows them as 🏖️ and notices cannot be sent for them, or forget them again. Past days are dropped automatically.
+  fields:
+    dates:
+      name: Dates
+      description: List of dates in YYYY-MM-DD format, from today through one year ahead.
+      required: true
+      example: '["2026-12-07", "2026-12-08"]'
+      selector:
+        object:
+    note:
+      name: Note
+      description: Optional short reason shown when hovering the day, such as the notice topic.
+      selector:
+        text:
+    school_free:
+      name: School-free
+      description: Turn off to forget these dates.
+      default: true
+      selector:
+        boolean:
+
 translate_doctor_visit:
   name: Translate school notice draft
   description: Translate the draft for review. Supply the selected notice type to compose from free text and return the suggested kind, time, school day (ISO date), and template.
@@ -59,7 +82,7 @@ send_doctor_visit:
           options: ["unknown", "08:00", "08:30", "09:00", "09:30", "10:00", "10:30", "11:00", "11:30", "12:00", "12:30", "13:00", "13:30", "14:00", "14:30", "15:00", "15:30", "16:00", "16:30", "17:00", "17:30"]
     day: &notice_day
       name: School day
-      description: Select a weekday from today through six days ahead. Omit for the undated wording.
+      description: Select a weekday from today through 30 days ahead. Omit for the undated wording.
       selector:
         date:
     pupil_id: &notice_pupil_id
@@ -203,3 +226,34 @@ append_calendar_reminder:
       selector:
         text:
           multiline: true
+
+remove_calendar_event:
+  name: Remove calendar event occurrence
+  description: Delete one future Google Calendar occurrence after checking its start and title, for example a school run on a school-free day. Never deletes an entire repeating series.
+  fields:
+    entity_id:
+      name: Calendar
+      required: true
+      selector:
+        entity:
+          filter:
+            - domain: calendar
+              integration: google
+    event_id:
+      name: Event occurrence ID
+      description: Exact event_id returned by Get calendar events for reminders, not the recurring series ID.
+      required: true
+      selector:
+        text:
+    expected_start:
+      name: Expected start
+      description: The occurrence start from the calendar snapshot, with UTC offset.
+      required: true
+      selector:
+        text:
+    expected_title:
+      name: Expected title
+      description: The occurrence title from the calendar snapshot.
+      required: true
+      selector:
+        text:

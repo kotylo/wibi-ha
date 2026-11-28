@@ -28,6 +28,7 @@ from .notice_templates import (
     NoticePlaceholderError,
     letter_parts,
     notice_options,
+    open_day,
     render_message,
     school_days,
     script_value,
@@ -35,6 +36,7 @@ from .notice_templates import (
     validate_template,
 )
 from .notice_translation import compose_instructions, composed_notice
+from .school_free_days import upcoming_school_free_days, update_school_free_days
 
 
 def async_register_doctor_services(hass, entry):
@@ -67,6 +69,28 @@ def async_register_doctor_services(hass, entry):
         )
         return {"name": await parent_name(call)}
 
+    def picker_days(today):
+        free = upcoming_school_free_days(entry.data.get("school_free_days"), today)
+        return school_days(today, free)
+
+    async def set_school_free(call):
+        today = dt_util.now().date()
+        days = update_school_free_days(
+            entry.data.get("school_free_days"),
+            call.data["dates"],
+            today,
+            note=call.data.get("note", ""),
+            school_free=call.data.get("school_free", True),
+        )
+        hass.config_entries.async_update_entry(
+            entry, data={**entry.data, "school_free_days": days}
+        )
+        return {
+            "school_free_days": [
+                {"date": day, "note": note} for day, note in days.items()
+            ]
+        }
+
     def wait_seconds():
         return max(0, ceil(entry.data.get("last_notice_at", 0) + 60 - timestamp()))
 
@@ -94,7 +118,7 @@ def async_register_doctor_services(hass, entry):
         )
         signature = await parent_name(call)
         return {
-            "days": school_days(now.date()),
+            "days": picker_days(now.date()),
             "next_day_at": midnight.timestamp(),
             "parent_name": signature,
             "letter": letter_parts(options, now.hour, bool(signature)),
@@ -144,8 +168,8 @@ def async_register_doctor_services(hass, entry):
             today = now.date().isoformat()
             weekdays = {
                 d["date"]: d["label"]
-                for d in school_days(now.date())
-                if not d["weekend"]
+                for d in picker_days(now.date())
+                if open_day(d)
             }
             day = call.data.get("day", next(iter(weekdays)))
             if day not in weekdays:
@@ -233,13 +257,13 @@ def async_register_doctor_services(hass, entry):
         day = ""
         dated = False
         if "day" in data:
-            days = school_days(now.date())
-            selected = next(
-                (d for d in days if d["date"] == data["day"] and not d["weekend"]), None
-            )
-            if selected is None:
+            days = picker_days(now.date())
+            selected = next((d for d in days if d["date"] == data["day"]), None)
+            if selected is not None and selected.get("school_free"):
+                raise ValueError("There is no school that day. Choose another day.")
+            if selected is None or not open_day(selected):
                 raise ValueError(
-                    "Choose a weekday in the current seven-day picker. Reload the roster."
+                    "Choose a weekday in the current picker. Reload the roster."
                 )
             day = selected["label"]
             dated = selected["date"] != days[0]["date"]
@@ -324,6 +348,16 @@ def async_register_doctor_services(hass, entry):
             vol.Optional("day"): cv.string,
         },
         SupportsResponse.ONLY,
+    )
+    register(
+        "set_school_free_days",
+        set_school_free,
+        {
+            vol.Required("dates"): vol.All(cv.ensure_list, [cv.string]),
+            vol.Optional("note", default=""): cv.string,
+            vol.Optional("school_free", default=True): cv.boolean,
+        },
+        SupportsResponse.OPTIONAL,
     )
     for kind, notice in NOTICES.items():
         register(

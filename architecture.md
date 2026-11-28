@@ -5,7 +5,7 @@ This repository contains a Home Assistant integration for reading and acknowledg
 ## Current structure
 
 - `AGENTS.md` — development and documentation guidance for coding agents.
-- `README.md` — setup, actions, and automation examples, including Telegram confirmation of AI-proposed calendar events and reminders on existing occurrences.
+- `README.md` — setup, actions, and automation examples, including Telegram confirmation of AI-proposed calendar events, reminders on existing occurrences, and removal of school runs on school-free days.
 - `private/` — ignored local files that are kept outside version control.
 - `calendar-daily-summary.yaml` — replacement action sequence that fetches a full calendar day, filters individual events, and generates one AI briefing using all remaining occurrences.
 - `.gitignore` — files excluded from version control.

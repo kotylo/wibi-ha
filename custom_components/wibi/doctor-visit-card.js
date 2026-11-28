@@ -5,6 +5,9 @@ const { NoticeEditor } = await import(editorUrl);
 // Wait for HA's scoped-element registry before defining the card.
 await customElements.whenDefined("home-assistant");
 
+// Notices can be sent for weekdays with school, not weekends or remembered school-free days.
+const openDay = day => !day.weekend && !day.school_free;
+
 class WibiDoctorVisitCard extends HTMLElement {
   static getStubConfig() { return {}; }
   getCardSize() { return 7; }
@@ -34,7 +37,16 @@ class WibiDoctorVisitCard extends HTMLElement {
         .chip button::before { content: "×" }
         #badges, #days, .signature { display: flex; gap: 5px; margin-top: 8px; flex-wrap: wrap }
         #badges button { padding: 3px 8px }
-        #days { flex-wrap: nowrap; margin-top: 14px }
+        /* One week fills the card; later weeks of the month sit to the right and snap into view on swipe. */
+        #days { flex-wrap: nowrap; margin-top: 14px; gap: 8px; overflow-x: auto; scroll-snap-type: x mandatory;
+          scrollbar-width: none; overscroll-behavior-x: contain }
+        #days::-webkit-scrollbar { display: none }
+        /* A short fade on the right edge hints that later weeks are a swipe away. */
+        #days.more { -webkit-mask-image: linear-gradient(to left, transparent, #000 18px);
+          mask-image: linear-gradient(to left, transparent, #000 18px) }
+        #days.dragging { scroll-snap-type: none; cursor: grabbing; user-select: none }
+        #days .week { display: flex; gap: 5px; flex: 0 0 100%; scroll-snap-align: start }
+        #days .spacer { visibility: hidden }
         #days button { flex: 1; min-width: 0; padding: 6px 0; font-size: .85em }
         #days small { margin-top: 3px; font-size: .9em }
         #days [aria-pressed=true] { border-color: var(--primary-color); background: var(--secondary-background-color); font-weight: 600 }
@@ -112,6 +124,7 @@ class WibiDoctorVisitCard extends HTMLElement {
     this.el.translate.onclick = () => this.translate();
     this.el.send.onclick = () => this.send();
     this.el.reload.onclick = () => this.load();
+    this.dragDays();
     this.el.again.onclick = () => {
       this.sent = false;
       this.el.again.hidden = true;
@@ -153,8 +166,8 @@ class WibiDoctorVisitCard extends HTMLElement {
   setDays(data, preferred) {
     this.days = data.days;
     this.nextDayAt = data.next_day_at * 1000;
-    this.day = this.days.find(d => d.date === preferred && !d.weekend)?.date ??
-      this.days.find(d => !d.weekend).date;
+    this.day = this.days.find(d => d.date === preferred && openDay(d))?.date ??
+      this.days.find(openDay).date;
   }
 
   store(key, value) {
@@ -252,11 +265,73 @@ class WibiDoctorVisitCard extends HTMLElement {
     return [...this.el.teachers.querySelectorAll("input:checked")].map(box => box.value);
   }
 
+  /** Lets mouse users drag the day strip the way touch users swipe it. */
+  dragDays() {
+    const strip = this.el.days;
+    strip.addEventListener("scroll", () => this.fadeDays(), { passive: true });
+    strip.addEventListener("pointerdown", down => {
+      if (down.pointerType !== "mouse" || down.button !== 0) return;
+      const left = strip.scrollLeft;
+      let dragged = false;
+      const move = event => {
+        const distance = event.clientX - down.clientX;
+        if (!dragged && Math.abs(distance) < 6) return;
+        dragged = true;
+        strip.classList.add("dragging");
+        strip.scrollLeft = left - distance;
+      };
+      const up = event => {
+        removeEventListener("pointermove", move);
+        removeEventListener("pointerup", up);
+        if (!dragged) return;
+        // Settle on the next or previous week once the drag passes a fifth of the card.
+        const stride = strip.clientWidth + 8;
+        const shift = (down.clientX - event.clientX) / strip.clientWidth;
+        const week = Math.round(left / stride) + (Math.abs(shift) > 0.2 ? Math.sign(shift) : 0);
+        strip.classList.remove("dragging");
+        strip.scrollTo({ left: week * stride, behavior: "smooth" });
+        // The release must not also pick the day under the pointer.
+        const swallow = click => click.stopPropagation();
+        strip.addEventListener("click", swallow, { capture: true, once: true });
+        setTimeout(() => strip.removeEventListener("click", swallow, { capture: true }), 0);
+      };
+      addEventListener("pointermove", move);
+      addEventListener("pointerup", up);
+    });
+  }
+
+  fadeDays() {
+    const strip = this.el.days;
+    strip.classList.toggle("more", strip.scrollWidth - strip.clientWidth - strip.scrollLeft > 1);
+  }
+
   drawDays() {
-    this.el.days.replaceChildren();
-    for (let i = 0; i < this.days.length; i++) {
-      const day = this.days[i];
+    const strip = this.el.days;
+    const scroll = strip.scrollLeft;
+    const days = [...this.days];
+    // Pad the last week with invisible days so every week keeps the first week's widths.
+    while (days.length % 7) {
+      const next = new Date(days.at(-1).date + "T12:00:00Z");
+      next.setUTCDate(next.getUTCDate() + 1);
+      days.push({ date: next.toISOString().slice(0, 10), weekend: [0, 6].includes(next.getUTCDay()), spacer: true });
+    }
+    const weeks = [];
+    let selected;
+    for (let i = 0; i < days.length; i++) {
+      if (i % 7 === 0) weeks.push(document.createElement("div"));
+      const week = weeks.at(-1);
+      week.className = "week";
+      const last = i - (i % 7) + 6;
+      const day = days[i];
       const button = document.createElement("button");
+      week.append(button);
+      if (day.spacer) {
+        button.className = "spacer" + (day.weekend ? " weekend" : "");
+        button.disabled = true;
+        button.setAttribute("aria-hidden", "true");
+        if (day.weekend && days[i + 1]?.weekend && i < last) i++;
+        continue;
+      }
       const date = document.createElement("small");
       date.textContent = day.label.split(", ")[1].slice(0, -1);
       button.title = day.label;
@@ -264,17 +339,25 @@ class WibiDoctorVisitCard extends HTMLElement {
         button.disabled = true;
         button.className = "weekend";
         button.textContent = "🌴";
-        if (this.days[i + 1]?.weekend) {
-          const end = this.days[++i];
+        if (days[i + 1]?.weekend && !days[i + 1].spacer && i < last) {
+          const end = days[++i];
           button.title += " – " + end.label;
           const start = day.date.slice(0, 7) === end.date.slice(0, 7) ? day.date.slice(-2) : date.textContent;
           date.textContent = start + "–" + end.label.split(", ")[1].slice(0, -1);
         }
         button.setAttribute("aria-label", "Weekend · " + button.title);
+      } else if (day.school_free) {
+        // Remembered from a school notice; no notice can be sent for this day.
+        button.disabled = true;
+        button.className = "free";
+        button.textContent = "🏖️";
+        button.title += " · Schulfrei" + (day.note ? "\n" + day.note : "");
+        button.setAttribute("aria-label", "School-free · " + day.label);
       } else {
         button.textContent = i === 0 ? "Today" : new Intl.DateTimeFormat(this._hass.locale?.language || "en",
           { weekday: "short", timeZone: "UTC" }).format(new Date(day.date + "T12:00:00Z"));
         button.setAttribute("aria-pressed", String(this.day === day.date));
+        if (this.day === day.date) selected = week;
         button.onclick = () => {
           this.day = day.date;
           this.drawDays();
@@ -282,8 +365,13 @@ class WibiDoctorVisitCard extends HTMLElement {
         };
       }
       button.append(date);
-      this.el.days.append(button);
     }
+    strip.replaceChildren(...weeks);
+    strip.scrollLeft = scroll;
+    // Bring a day chosen elsewhere, such as by translation or a restored draft, into view.
+    const target = selected ? selected.offsetLeft - weeks[0].offsetLeft : 0;
+    if (selected && Math.abs(strip.scrollLeft - target) > 1) strip.scrollTo({ left: target, behavior: "smooth" });
+    this.fadeDays();
   }
 
   showVariant(translated) {
@@ -354,7 +442,10 @@ class WibiDoctorVisitCard extends HTMLElement {
         template: source, kind: this.el.kind.value, time: this.el.arrival.value || "unknown", day: this.day,
       });
       const day = result.day ?? this.day;
-      if (!this.days.some(d => d.date === day && !d.weekend)) {
+      if (this.days.find(d => d.date === day)?.school_free) {
+        throw new Error("There is no school on the suggested day. Choose another day.");
+      }
+      if (!this.days.some(d => d.date === day && openDay(d))) {
         throw new Error("The suggested day is outside the current picker. Reload the roster.");
       }
       this.store(this.draftKey, "");

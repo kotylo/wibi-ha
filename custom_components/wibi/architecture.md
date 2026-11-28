@@ -8,21 +8,23 @@ The integration authenticates Home Assistant with WiBi's SchoolFox-backed API an
 - `api.py` — asynchronous authentication, inventory, message/reply retrieval, downloads, acknowledgements, class teacher rosters, and two-step parent message delivery.
 - `attachments.py` — on-demand attachment downloads and atomic private local storage; returns file paths and metadata for automation responses.
 - `calendar_reminders.py` — Google occurrence snapshots and checked, description-only reminder appends; rejects recurring masters and stale proposals.
-- `calendar_services.py` — optional calendar action registration and adapter to Home Assistant's existing Google Calendar connection; serializes WiBi edits.
+- `calendar_removals.py` — checked deletion of one future, timed Google occurrence (title and start must match); rejects recurring masters and is a no-op for already removed instances.
+- `calendar_services.py` — optional calendar action registration (snapshot, reminder append, occurrence removal) and adapter to Home Assistant's existing Google Calendar connection; serializes WiBi edits.
 - `config_flow.py` — Home Assistant UI setup, notification and school notice options, greeting and closing lists, manual automation-event testing, and reauthentication flows.
 - `notice_templates.py` — eight dated and undated notice wordings, legacy defaults, school days, time-based greeting and closing selection, and placeholder rendering and validation.
 - `notice_translation.py` — free-text composition instructions for school dates and arrival estimates, structured response validation, and assembly of the localized greeting, closing and signature.
+- `school_free_days.py` — validation, pruning and merging of remembered school-free days (date → note) stored in the config entry; `doctor_services.py` exposes them through `set_school_free_days` and marks them in the picker days.
 - `doctor_visit.py` — parent pupil and active teacher selection shared by both notices.
-- `doctor_services.py` — compose, translate, sign, and send actions using the current parent roster. Structured translation gets one correction attempt for invalid placeholders. Signatures default to the calling HA user's display name. Config entry data holds per-user overrides and the shared delivery cooldown.
+- `doctor_services.py` — compose, translate, sign, and send actions using the current parent roster. Structured translation gets one correction attempt for invalid placeholders. Signatures default to the calling HA user's display name. Config entry data holds per-user overrides, remembered school-free days, and the shared delivery cooldown.
 - `frontend.py` — serves the bundled card, adds a cache-busted extra module, and persists its Lovelace resource when storage mode is active.
-- `doctor-visit-card.js` — dashboard composer, seven-day picker, per-user browser drafts, editable translations shared across day and time variants of the same notice type, and send confirmation.
+- `doctor-visit-card.js` — dashboard composer, swipeable day strip (first week visible, rest of the month on swipe or mouse drag, school-free days as disabled 🏖️ tiles), per-user browser drafts, editable translations shared across day and time variants of the same notice type, and send confirmation.
 - `notice-editor.js` — cursor-aware plain-text editor with atomic placeholder badges, duplicate prevention and keyboard removal. Served alongside the card by `frontend.py`.
 - `const.py` — integration and endpoint constants.
 - `coordinator.py` — five-minute polling and conversion of inventory items into message scopes.
 - `models.py` — message/scope/reply models plus structured plain-text and Telegram-compatible HTML rendering.
 - `notifications.py` — new-message and incoming-reply event emission, editable YAML test-event validation, and persistent Home Assistant notifications.
 - `sensor.py` — message-count sensor with recent messages in state attributes.
-- `services.yaml` — UI metadata for message retrieval, attachment downloads, acknowledgement, doctor visit and late pickup notices, and optional calendar reminder actions.
+- `services.yaml` — UI metadata for message retrieval, attachment downloads, acknowledgement, doctor visit and late pickup notices, and optional calendar reminder and removal actions.
 - `manifest.json` — Home Assistant integration metadata.
 - `brand/` — local integration icon served by Home Assistant's Brands API.
 - `strings.json` — source UI translations.

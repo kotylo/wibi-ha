@@ -119,18 +119,31 @@ def notice_options(saved):
     return options
 
 
-def school_days(today: date):
+# The card shows the first week and reveals the rest of the month on swipe.
+PICKER_DAYS = 31
+
+
+def school_days(today: date, school_free: dict[str, str] | None = None):
+    """Picker days; remembered school-free weekdays carry their note."""
+    school_free = school_free or {}
     days = []
-    for offset in range(7):
+    for offset in range(PICKER_DAYS):
         day = today + timedelta(days=offset)
-        days.append(
-            {
-                "date": day.isoformat(),
-                "label": f"{WEEKDAYS[day.weekday()]}, {day:%d.%m.}",
-                "weekend": day.weekday() >= 5,
-            }
-        )
+        entry = {
+            "date": day.isoformat(),
+            "label": f"{WEEKDAYS[day.weekday()]}, {day:%d.%m.}",
+            "weekend": day.weekday() >= 5,
+        }
+        if entry["date"] in school_free and not entry["weekend"]:
+            entry["school_free"] = True
+            entry["note"] = school_free[entry["date"]]
+        days.append(entry)
     return days
+
+
+def open_day(day: dict) -> bool:
+    """A day a notice can be sent for: a weekday with school."""
+    return not day["weekend"] and not day.get("school_free")
 
 
 def letter_entries(entries: list[str], *, footer: bool) -> list[str]:

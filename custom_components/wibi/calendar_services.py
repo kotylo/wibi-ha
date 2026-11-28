@@ -1,4 +1,4 @@
-"""Expose optional Google Calendar reminder actions to Home Assistant scripts."""
+"""Expose optional Google Calendar reminder and removal actions to scripts."""
 
 from __future__ import annotations
 
@@ -17,6 +17,10 @@ from homeassistant.exceptions import (
 from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.util import dt as dt_util
 
+from .calendar_removals import (
+    CalendarRemovalError,
+    async_remove_calendar_occurrence,
+)
 from .calendar_reminders import (
     CalendarReminderError,
     async_append_calendar_reminder,
@@ -24,7 +28,11 @@ from .calendar_reminders import (
 )
 from .const import DOMAIN
 
-SERVICES = ("get_calendar_events", "append_calendar_reminder")
+SERVICES = (
+    "get_calendar_events",
+    "append_calendar_reminder",
+    "remove_calendar_event",
+)
 
 
 async def _check_access(hass: HomeAssistant, call: ServiceCall, policy: str) -> None:
@@ -53,6 +61,14 @@ def _google_calendar(hass: HomeAssistant, entity_id: str) -> tuple[Any, Any]:
             "This Google Calendar version does not support reminder edits"
         )
     return entity, api
+
+
+async def _refresh(entity: Any) -> None:
+    """Refresh HA's cached view; the Google write already succeeded."""
+    try:
+        await entity.coordinator.async_refresh()
+    except HomeAssistantError:
+        pass
 
 
 def async_register_calendar_services(hass: HomeAssistant) -> None:
@@ -107,11 +123,32 @@ def async_register_calendar_services(hass: HomeAssistant) -> None:
                     "Unable to update Google Calendar reminder"
                 ) from error
             if result["updated"]:
-                # The write succeeded even if refreshing HA's cached view fails.
-                try:
-                    await entity.coordinator.async_refresh()
-                except HomeAssistantError:
-                    pass
+                await _refresh(entity)
+            return result
+
+    async def remove_event(call: ServiceCall) -> dict[str, object]:
+        await _check_access(hass, call, POLICY_CONTROL)
+        entity, api = _google_calendar(hass, call.data["entity_id"])
+        from gcal_sync.exceptions import ApiException
+
+        async with locks.setdefault(entity.calendar_id, asyncio.Lock()):
+            try:
+                result = await async_remove_calendar_occurrence(
+                    api,
+                    entity.calendar_id,
+                    event_id=call.data["event_id"],
+                    expected_start=call.data["expected_start"],
+                    expected_title=call.data["expected_title"],
+                    now=dt_util.now(),
+                )
+            except CalendarRemovalError as error:
+                raise ServiceValidationError(str(error)) from error
+            except ApiException as error:
+                raise HomeAssistantError(
+                    "Unable to remove Google Calendar event"
+                ) from error
+            if result["removed"]:
+                await _refresh(entity)
             return result
 
     hass.services.async_register(
@@ -142,9 +179,23 @@ def async_register_calendar_services(hass: HomeAssistant) -> None:
         ),
         supports_response=SupportsResponse.OPTIONAL,
     )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICES[2],
+        remove_event,
+        schema=vol.Schema(
+            {
+                vol.Required("entity_id"): cv.entity_domain("calendar"),
+                vol.Required("event_id"): cv.string,
+                vol.Required("expected_start"): cv.datetime,
+                vol.Required("expected_title"): cv.string,
+            }
+        ),
+        supports_response=SupportsResponse.OPTIONAL,
+    )
 
 
 def async_unregister_calendar_services(hass: HomeAssistant) -> None:
-    """Remove reminder helpers when WiBi is unloaded."""
+    """Remove calendar helpers when WiBi is unloaded."""
     for service in SERVICES:
         hass.services.async_remove(DOMAIN, service)

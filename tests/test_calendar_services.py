@@ -73,7 +73,7 @@ def load_services():
     )
     modules["gcal_sync.exceptions"].ApiException = ApiException
     with patch.dict(sys.modules, modules):
-        for filename in ("calendar_reminders", "calendar_services"):
+        for filename in ("calendar_reminders", "calendar_removals", "calendar_services"):
             spec = spec_from_file_location(
                 f"wibi_test_calendar_services.{filename}", root / f"{filename}.py"
             )
@@ -238,9 +238,64 @@ class CalendarServiceTests(unittest.IsolatedAsyncioTestCase):
         permissions.check_entity.assert_called_once_with("calendar.family", "control")
         self.api.async_patch_event.assert_not_awaited()
 
-    async def test_unregister_removes_both_actions(self):
+    def removal_call(self):
+        return self.call(
+            "remove_calendar_event",
+            event_id="school_run_20261207T063000Z",
+            expected_start="2026-12-07T07:30:00+01:00",
+            expected_title="Someone should bring Kid to school",
+        )
+
+    async def test_removal_passes_snapshot_checks_and_refreshes(self):
+        with patch.object(
+            services,
+            "async_remove_calendar_occurrence",
+            AsyncMock(return_value={"removed": True}),
+        ) as helper:
+            await self.handlers["remove_calendar_event"](self.removal_call())
+        api, calendar_id = helper.await_args.args
+        self.assertIs(api, self.api)
+        self.assertEqual(calendar_id, self.entity.calendar_id)
+        kwargs = helper.await_args.kwargs
+        self.assertEqual(kwargs["event_id"], "school_run_20261207T063000Z")
+        self.assertEqual(kwargs["expected_title"], "Someone should bring Kid to school")
+        self.assertEqual(
+            kwargs["expected_start"],
+            datetime.fromisoformat("2026-12-07T07:30:00+01:00"),
+        )
+        self.entity.coordinator.async_refresh.assert_awaited_once()
+
+    async def test_stale_removal_is_validation_error_without_refresh(self):
+        with patch.object(
+            services,
+            "async_remove_calendar_occurrence",
+            AsyncMock(side_effect=services.CalendarRemovalError("renamed")),
+        ):
+            with self.assertRaisesRegex(ServiceValidationError, "renamed"):
+                await self.handlers["remove_calendar_event"](self.removal_call())
+        self.entity.coordinator.async_refresh.assert_not_awaited()
+
+    async def test_google_failure_during_removal_is_reported(self):
+        with patch.object(
+            services,
+            "async_remove_calendar_occurrence",
+            AsyncMock(side_effect=ApiException("boom")),
+        ):
+            with self.assertRaisesRegex(HomeAssistantError, "remove"):
+                await self.handlers["remove_calendar_event"](self.removal_call())
+
+    async def test_entity_permissions_checked_before_removal(self):
+        call = self.removal_call()
+        call.context.user_id = "restricted-user"
+        self.hass.auth.async_get_user.return_value = SimpleNamespace(
+            permissions=SimpleNamespace(check_entity=Mock(return_value=False))
+        )
+        with self.assertRaises(Unauthorized):
+            await self.handlers["remove_calendar_event"](call)
+
+    async def test_unregister_removes_all_actions(self):
         services.async_unregister_calendar_services(self.hass)
-        self.assertEqual(self.hass.services.async_remove.call_count, 2)
+        self.assertEqual(self.hass.services.async_remove.call_count, 3)
 
 
 if __name__ == "__main__":

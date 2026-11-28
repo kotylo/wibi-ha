@@ -18,3 +18,4 @@
 - Place shared behavior in an appropriate common module rather than duplicating it.
 - Keep public interfaces small and implementation details private where practical.
 - Update documentation and tests alongside behavior changes.
+- Do not mention personal data like names, addresses, or other identifying information in code (including tests) or documentation.

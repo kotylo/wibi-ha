@@ -14,7 +14,7 @@ WiBi Home Assistant Integration is a custom integration for connecting Home Assi
 - Optional persistent Home Assistant notifications and `wibi_new_message` automation events, normally within five minutes.
 - Explicit message acknowledgement through a Home Assistant action.
 - A dashboard card for Arzttermin and late pickup notices, with dated templates, per-user signatures, teacher selection, and optional translation.
-- Optional Google Calendar occurrence lookup and confirmed description reminders, using the existing Home Assistant Google connection.
+- Optional Google Calendar occurrence lookup, confirmed description reminders, and confirmed removal of school runs on school-free days, using the existing Home Assistant Google connection.
 
 ## Setup
 
@@ -90,7 +90,9 @@ type: custom:wibi-doctor-visit-card
 
 ![WiBi late pickup notice card](assets/late-pickup-example.png)
 
-Choose the child and class. A single child is selected automatically. The picker covers today and the following six calendar days. Weekend dates share a disabled 🌴 tile when adjacent. A new notice defaults to today on weekdays and Monday on weekends. Picking a future weekday uses a dated template, with `{day}` rendered as the local weekday and date. Leave the time blank, choose **Time unknown**, or pick a half-hour slot from **08:00** through **17:30**.
+Choose the child and class. A single child is selected automatically. The picker shows today and the following six calendar days. Swipe the day row left (or drag it with the mouse) to reveal later weeks, up to 30 days ahead. Weekend dates share a disabled 🌴 tile when adjacent. A new notice defaults to today on weekdays and Monday on weekends. Picking a future weekday uses a dated template, with `{day}` rendered as the local weekday and date. Leave the time blank, choose **Time unknown**, or pick a half-hour slot from **08:00** through **17:30**.
+
+School-free days are shown as a disabled 🏖️ tile. They come from `wibi.set_school_free_days`, which the school-notice automation below calls when a notice says there is no school (for example "am 7.12. und 8.12. ist schulfrei"). You can also call it yourself: pass `dates` as a list of `YYYY-MM-DD` dates and an optional `note`, or `school_free: false` to forget them. Notices cannot be sent for those days. The days are stored in the WiBi config entry, and past days are dropped automatically.
 
 Under **Edit message**, put the cursor where you want a placeholder and click its badge. Each placeholder can appear once. Use its × or delete it with the keyboard. The child placeholder uses the child's first name. The signature placeholder `{name}` uses the signed-in Home Assistant user's display name. To sign differently, edit **Parent name** and choose **Save name**. Clearing and saving the field restores your profile name. The browser remembers drafts and restores your template, time, and day after refresh.
 
@@ -116,7 +118,7 @@ data:
   pickup_time: "unknown"
 ```
 
-Both send actions accept a half-hour slot or `unknown`. Omitting the time also uses the unknown-time wording. An optional `day` in `YYYY-MM-DD` format selects a weekday in the current picker.
+Both send actions accept a half-hour slot or `unknown`. Omitting the time also uses the unknown-time wording. An optional `day` in `YYYY-MM-DD` format selects a weekday in the current picker, from today through 30 days ahead.
 
 For multiple children, call `wibi.get_doctor_visit` to list pupils and classes, then pass `pupil_id` and `class_id` to get their teacher IDs. Pass `teacher_ids` to send to a subset. To translate in an automation, call `wibi.translate_doctor_visit` with the source `template`, review the returned `template`, and pass it to the send action. The send action validates the current class and recipients before delivery.
 
@@ -256,7 +258,7 @@ in the same notice still belongs in the summary. The pickup proposals each
 await confirmation.
 
 Deploy this version of WiBi and reload the integration (or restart Home
-Assistant) first: the example uses two new WiBi calendar helpers. Replace these
+Assistant) first: the example uses three WiBi calendar helpers. Replace these
 example values:
 
 - `ai_task.google_gemini` with the AI Task entity supplied by Google Gemini.
@@ -264,6 +266,9 @@ example values:
   player entities.
 - `calendar.family` in `calendar_entity` with your writable Google Calendar
   entity. Adjust the fallback reminder times to your household's routine.
+- `school_run_title_pattern` with a regular expression (case-insensitive) that
+  matches your school-run titles. The default matches
+  "{name} should bring {kid} to school" and "Pick {kid} up".
 - All occurrences of `123456789` with your allowlisted Telegram chat ID.
   The bot must use Polling or Webhooks to receive callback button presses.
 
@@ -275,6 +280,7 @@ variables:
   calendar_entity: calendar.family
   fallback_evening_time: "19:00"
   fallback_morning_time: "07:00"
+  school_run_title_pattern: "should bring .+ to school|^pick .+ up\\b"
 triggers:
   - trigger: event
     event_type: wibi_new_message
@@ -343,6 +349,16 @@ actions:
         omit only that reminder. Do not use a before-school routine when an
         earlier same-day home routine is available.
 
+        School-free days: put in school_free_dates every future local date
+        (YYYY-MM-DD) on which the message says the children have no school at
+        all, for example "schulfrei", "unterrichtsfrei", "kein Unterricht",
+        "autonomer Tag" or holidays ("Ferien"). For a range, list each weekday
+        in it. A day on which lessons only end early is NOT school-free. Do not
+        propose pickup, school-run or preparation actions for school-free
+        dates; existing school-run events on those dates are offered for
+        removal separately. Use an empty array when there are none. For
+        example, "am 7.12. und 8.12. ist schulfrei" gives both dates.
+
         If the date or a useful reminder time cannot be determined for a
         non-homework item, explain that in the summary and omit only that item;
         still propose actions for other dates with known times. Avoid duplicating
@@ -363,8 +379,9 @@ actions:
 
         Return exactly one valid JSON object and nothing else. Do not wrap it
         in Markdown or a code fence. Use double quotes for all JSON property
-        names and strings. The object has summary (a spoken string) and actions
-        (an array). Each action must follow one of these two contracts:
+        names and strings. The object has summary (a spoken string), actions (an array) and
+        school_free_dates (an array of YYYY-MM-DD strings). Each action must
+        follow one of these two contracts:
 
         {"type":"append_calendar_reminder",
          "event_index":0,
@@ -386,7 +403,7 @@ actions:
         briefly in reason so the user can review it in Telegram.
 
         Example response:
-        {"summary":"Tuesday's outdoor art class will go ahead if it stays dry. Pack a sketchbook.","actions":[{"type":"append_calendar_reminder","event_index":0,"description":"If it stays dry, pack a sketchbook for Tuesday's outdoor art class.","reason":"The Tuesday before-school routine is early enough to pack the sketchbook."}]}
+        {"summary":"Tuesday's outdoor art class will go ahead if it stays dry. Pack a sketchbook.","actions":[{"type":"append_calendar_reminder","event_index":0,"description":"If it stays dry, pack a sketchbook for Tuesday's outdoor art class.","reason":"The Tuesday before-school routine is early enough to pack the sketchbook."}],"school_free_dates":[]}
 
         Fictional homework example: Today, read page 8 of the worksheet, choose
         one question to discuss with a parent, and have the parent initial the
@@ -465,114 +482,231 @@ actions:
           {% endfor %}
         {% endif %}
         {{ ns.actions }}
+      # Dates the AI marked as school-free, limited to the next two months.
+      school_free_dates: >-
+        {% set proposed = ai_response.get('school_free_dates', [])
+             if ai_response is mapping else [] %}
+        {% set first = now().date().isoformat() %}
+        {% set last = (now() + timedelta(days=62)).date().isoformat() %}
+        {% set ns = namespace(dates=[]) %}
+        {% if proposed is sequence and proposed is not string
+              and proposed is not mapping %}
+          {% for value in proposed if value is string
+                and value is match('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+                and strptime(value, '%Y-%m-%d', none) is not none
+                and first <= value <= last %}
+            {% set ns.dates = ns.dates + [value] %}
+          {% endfor %}
+        {% endif %}
+        {{ ns.dates | unique | sort | list }}
 
-  - repeat:
-      for_each: "{{ valid_actions }}"
-      sequence:
-        - variables:
-            calendar_action: "{{ repeat.item }}"
-            callback_token: >-
-              {{ trigger.event.data.id | replace('-', '') }}_{{ repeat.index }}
-            target_event: >-
-              {{ calendar_snapshot.events[calendar_action.event_index]
-                 if calendar_action.type == 'append_calendar_reminder' else {} }}
+  # Remember school-free days so the notice card marks them and blocks notices.
+  - if: "{{ school_free_dates | count > 0 }}"
+    then:
+      - action: wibi.set_school_free_days
+        continue_on_error: true
+        data:
+          dates: "{{ school_free_dates }}"
+          note: "{{ trigger.event.data.topic }}"
+  # Removal and new-event questions wait for their answers independently.
+  - parallel:
+      - alias: Suggest removing school runs on school-free days
+        sequence:
+          - condition: template
+            value_template: "{{ school_free_dates | count > 0 }}"
+          # Look up the free days themselves; they may be beyond the 7-day snapshot.
+          - action: wibi.get_calendar_events
+            data:
+              entity_id: "{{ calendar_entity }}"
+              start_date_time: "{{ now().isoformat() }}"
+              end_date_time: >-
+                {{ (today_at('00:00') + timedelta(days=(strptime(school_free_dates[-1],
+                   '%Y-%m-%d').date() - now().date()).days + 2)).isoformat() }}
+            response_variable: school_free_snapshot
+          - variables:
+              removal_token: "{{ trigger.event.data.id | replace('-', '') }}"
+              school_run_events: >-
+                {% set ns = namespace(events=[]) %}
+                {% for event in school_free_snapshot.events
+                      if not event.all_day and event.event_id
+                      and event.title | regex_search(school_run_title_pattern, ignorecase=True) %}
+                  {% set start = as_datetime(event.start, none) %}
+                  {% if start is not none and start.tzinfo is not none and start > now()
+                        and (start | as_local).date().isoformat() in school_free_dates %}
+                    {% set ns.events = ns.events + [event] %}
+                  {% endif %}
+                {% endfor %}
+                {{ ns.events }}
+          - condition: template
+            value_template: "{{ school_run_events | count > 0 }}"
+          - action: telegram_bot.send_message
+            data:
+              chat_id: 123456789
+              parse_mode: plain_text
+              message: |-
+                🏫 School-free:
+                {%- for day in school_free_dates %} {{ strptime(day, '%Y-%m-%d').strftime('%d.%m') }}{{ ',' if not loop.last }}{% endfor %}
 
-        - action: telegram_bot.send_message
-          data:
-            chat_id: 123456789
-            parse_mode: plain_text
-            message: |-
-              {{ 'Append a reminder to this occurrence only?'
-                 if calendar_action.type == 'append_calendar_reminder'
-                 else 'Create this calendar event?' }}
+                Remove these calendar events?
+                {%- for event in school_run_events %}
+                {%- set start = as_datetime(event.start) | as_local %}
+                • {{ ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][start.weekday()] }} {{ start.strftime('%d.%m %H:%M') }} — {{ event.title }}
+                {%- endfor %}
+              inline_keyboard:
+                - >-
+                  🗑 Remove:/wibi_rm_yes_{{ removal_token }},
+                  Cancel:/wibi_rm_no_{{ removal_token }}
+          - wait_for_trigger:
+              - trigger: event
+                event_type: telegram_callback
+                event_data:
+                  chat_id: 123456789
+                  data: "/wibi_rm_yes_{{ removal_token }}"
+              - trigger: event
+                event_type: telegram_callback
+                event_data:
+                  chat_id: 123456789
+                  data: "/wibi_rm_no_{{ removal_token }}"
+            timeout: "24:00:00"
+            continue_on_timeout: true
+          - condition: template
+            value_template: "{{ wait.trigger is not none }}"
+          - variables:
+              removal_confirmed: >-
+                {{ wait.trigger.event.data['data'] == '/wibi_rm_yes_' ~ removal_token }}
+          - action: telegram_bot.answer_callback_query
+            continue_on_error: true
+            data:
+              callback_query_id: "{{ wait.trigger.event.data['id'] | int }}"
+              message: "{{ 'Removing events' if removal_confirmed else 'Nothing removed' }}"
+          - action: telegram_bot.edit_replymarkup
+            continue_on_error: true
+            data:
+              chat_id: "{{ wait.trigger.event.data['chat_id'] | int }}"
+              message_id: "{{ wait.trigger.event.data['message']['message_id'] | int }}"
+              inline_keyboard: []
+          - condition: template
+            value_template: "{{ removal_confirmed }}"
+          # Each removal rechecks the occurrence; one stale event does not stop the rest.
+          - repeat:
+              for_each: "{{ school_run_events }}"
+              sequence:
+                - action: wibi.remove_calendar_event
+                  continue_on_error: true
+                  data:
+                    entity_id: "{{ calendar_entity }}"
+                    event_id: "{{ repeat.item.event_id }}"
+                    expected_start: "{{ repeat.item.start }}"
+                    expected_title: "{{ repeat.item.title }}"
+      - alias: Confirm proposed calendar actions
+        sequence:
+          - repeat:
+              for_each: "{{ valid_actions }}"
+              sequence:
+                - variables:
+                    calendar_action: "{{ repeat.item }}"
+                    callback_token: >-
+                      {{ trigger.event.data.id | replace('-', '') }}_{{ repeat.index }}
+                    target_event: >-
+                      {{ calendar_snapshot.events[calendar_action.event_index]
+                         if calendar_action.type == 'append_calendar_reminder' else {} }}
 
-              {{ target_event.title if target_event else calendar_action.title }}
-              Start: {{ target_event.start if target_event else calendar_action.datetime }}
-              {% if target_event %}
-              Existing description: {{ target_event.description or '(empty)' }}
-              Add this reminder:
-              {% else %}
-              Duration: {{ calendar_action.duration_minutes }} minutes
-              {% endif %}
-              {{ calendar_action.description }}
-              Reason: {{ calendar_action.reason }}
-            inline_keyboard:
-              - >-
-                Yes:/wibi_yes_{{ trigger.event.data.id | replace('-', '') }}_{{ repeat.index }}, No:/wibi_no_{{ trigger.event.data.id | replace('-', '') }}_{{ repeat.index }}
+                - action: telegram_bot.send_message
+                  data:
+                    chat_id: 123456789
+                    parse_mode: plain_text
+                    message: |-
+                      {{ 'Append a reminder to this occurrence only?'
+                         if calendar_action.type == 'append_calendar_reminder'
+                         else 'Create this calendar event?' }}
 
-        # Match the direct telegram_callback event, not the event entity's
-        # retained attributes. Repeated presses still fire separate events.
-        # The token and chat ID isolate each pending proposal.
-        - wait_for_trigger:
-            - trigger: event
-              event_type: telegram_callback
-              event_data:
-                chat_id: 123456789
-                data: >-
-                  /wibi_yes_{{ trigger.event.data.id | replace('-', '') }}_{{ repeat.index }}
-            - trigger: event
-              event_type: telegram_callback
-              event_data:
-                chat_id: 123456789
-                data: >-
-                  /wibi_no_{{ trigger.event.data.id | replace('-', '') }}_{{ repeat.index }}
-          timeout: "24:00:00"
-          continue_on_timeout: true
+                      {{ target_event.title if target_event else calendar_action.title }}
+                      Start: {{ target_event.start if target_event else calendar_action.datetime }}
+                      {% if target_event %}
+                      Existing description: {{ target_event.description or '(empty)' }}
+                      Add this reminder:
+                      {% else %}
+                      Duration: {{ calendar_action.duration_minutes }} minutes
+                      {% endif %}
+                      {{ calendar_action.description }}
+                      Reason: {{ calendar_action.reason }}
+                    inline_keyboard:
+                      - >-
+                        Yes:/wibi_yes_{{ trigger.event.data.id | replace('-', '') }}_{{ repeat.index }}, No:/wibi_no_{{ trigger.event.data.id | replace('-', '') }}_{{ repeat.index }}
 
-        - if: "{{ wait.trigger is not none }}"
-          then:
-            - variables:
-                # Extract scalars directly: the full payload contains Telegram
-                # objects (e.g. ChatType.PRIVATE) that can render as a string.
-                callback_command: >-
-                  {{ wait.trigger.event.data['data'] }}
-                callback_id: "{{ wait.trigger.event.data['id'] | int }}"
-                callback_chat_id: "{{ wait.trigger.event.data['chat_id'] | int }}"
-                callback_message_id: >-
-                  {{ wait.trigger.event.data['message']['message_id'] | int }}
+                # Match the direct telegram_callback event, not the event entity's
+                # retained attributes. Repeated presses still fire separate events.
+                # The token and chat ID isolate each pending proposal.
+                - wait_for_trigger:
+                    - trigger: event
+                      event_type: telegram_callback
+                      event_data:
+                        chat_id: 123456789
+                        data: >-
+                          /wibi_yes_{{ trigger.event.data.id | replace('-', '') }}_{{ repeat.index }}
+                    - trigger: event
+                      event_type: telegram_callback
+                      event_data:
+                        chat_id: 123456789
+                        data: >-
+                          /wibi_no_{{ trigger.event.data.id | replace('-', '') }}_{{ repeat.index }}
+                  timeout: "24:00:00"
+                  continue_on_timeout: true
 
-            - action: telegram_bot.answer_callback_query
-              continue_on_error: true
-              data:
-                callback_query_id: "{{ callback_id }}"
-                message: >-
-                  {{ 'Applying calendar proposal' if callback_command == '/wibi_yes_' ~ callback_token
-                     else 'Proposal skipped' }}
+                - if: "{{ wait.trigger is not none }}"
+                  then:
+                    - variables:
+                        # Extract scalars directly: the full payload contains Telegram
+                        # objects (e.g. ChatType.PRIVATE) that can render as a string.
+                        callback_command: >-
+                          {{ wait.trigger.event.data['data'] }}
+                        callback_id: "{{ wait.trigger.event.data['id'] | int }}"
+                        callback_chat_id: "{{ wait.trigger.event.data['chat_id'] | int }}"
+                        callback_message_id: >-
+                          {{ wait.trigger.event.data['message']['message_id'] | int }}
 
-            - action: telegram_bot.edit_replymarkup
-              continue_on_error: true
-              data:
-                chat_id: "{{ callback_chat_id }}"
-                message_id: "{{ callback_message_id }}"
-                inline_keyboard: []
+                    - action: telegram_bot.answer_callback_query
+                      continue_on_error: true
+                      data:
+                        callback_query_id: "{{ callback_id }}"
+                        message: >-
+                          {{ 'Applying calendar proposal' if callback_command == '/wibi_yes_' ~ callback_token
+                             else 'Proposal skipped' }}
 
-            - if: "{{ callback_command == '/wibi_yes_' ~ callback_token }}"
-              then:
-                - choose:
-                    - conditions: "{{ calendar_action.type == 'append_calendar_reminder' }}"
-                      sequence:
-                        - action: wibi.append_calendar_reminder
-                          data:
-                            entity_id: "{{ calendar_entity }}"
-                            event_id: "{{ target_event.event_id }}"
-                            expected_start: "{{ target_event.start }}"
-                            expected_description: "{{ target_event.description }}"
-                            reminder: "{{ calendar_action.description }}"
-                    - conditions: "{{ calendar_action.type == 'create_calendar_event' }}"
-                      sequence:
-                        - if: "{{ as_datetime(calendar_action.datetime) > now() }}"
-                          then:
-                            - action: calendar.create_event
-                              target:
-                                entity_id: "{{ calendar_entity }}"
-                              data:
-                                summary: "{{ calendar_action.title }}"
-                                description: "WiBi reminder:\n{{ calendar_action.description }}"
-                                start_date_time: >-
-                                  {{ as_datetime(calendar_action.datetime).isoformat() }}
-                                end_date_time: >-
-                                  {{ (as_datetime(calendar_action.datetime)
-                                      + timedelta(minutes=calendar_action.duration_minutes)).isoformat() }}
+                    - action: telegram_bot.edit_replymarkup
+                      continue_on_error: true
+                      data:
+                        chat_id: "{{ callback_chat_id }}"
+                        message_id: "{{ callback_message_id }}"
+                        inline_keyboard: []
+
+                    - if: "{{ callback_command == '/wibi_yes_' ~ callback_token }}"
+                      then:
+                        - choose:
+                            - conditions: "{{ calendar_action.type == 'append_calendar_reminder' }}"
+                              sequence:
+                                - action: wibi.append_calendar_reminder
+                                  data:
+                                    entity_id: "{{ calendar_entity }}"
+                                    event_id: "{{ target_event.event_id }}"
+                                    expected_start: "{{ target_event.start }}"
+                                    expected_description: "{{ target_event.description }}"
+                                    reminder: "{{ calendar_action.description }}"
+                            - conditions: "{{ calendar_action.type == 'create_calendar_event' }}"
+                              sequence:
+                                - if: "{{ as_datetime(calendar_action.datetime) > now() }}"
+                                  then:
+                                    - action: calendar.create_event
+                                      target:
+                                        entity_id: "{{ calendar_entity }}"
+                                      data:
+                                        summary: "{{ calendar_action.title }}"
+                                        description: "WiBi reminder:\n{{ calendar_action.description }}"
+                                        start_date_time: >-
+                                          {{ as_datetime(calendar_action.datetime).isoformat() }}
+                                        end_date_time: >-
+                                          {{ (as_datetime(calendar_action.datetime)
+                                              + timedelta(minutes=calendar_action.duration_minutes)).isoformat() }}
 ```
 
 `mode: parallel` is intentional: one pending Telegram confirmation does not
@@ -627,6 +761,28 @@ WiBi serializes its own edits to a calendar; a separate client editing between
 the final read and patch can still race with the change. This adapter depends
 on Home Assistant's Google runtime and `gcal_sync` interfaces and requires a
 writable Google connection; ordinary WiBi messaging needs no Google setup.
+
+#### School-free days
+
+When a notice says there is no school on certain days (for example
+"am 7.12. und 8.12. ist schulfrei"), the AI also returns those dates in
+`school_free_dates`. Early closing does not count. The automation remembers
+those dates with `wibi.set_school_free_days`, so the notice card marks them
+with 🏖️. It then reads the
+calendar for those days, even beyond the seven-day snapshot, and keeps the
+timed future occurrences whose titles match `school_run_title_pattern`. If any
+match, one Telegram message lists them with **Remove** and **Cancel** buttons.
+This question waits in parallel with the other proposals, so neither blocks
+the other. **Remove** calls `wibi.remove_calendar_event` for each listed
+occurrence. Nothing is removed on **Cancel** or after 24 hours.
+
+`wibi.remove_calendar_event` deletes one occurrence by its exact `event_id`,
+after checking that its title and start are still the ones shown and that it
+has not started. For a repeating school run, only that day's instance is
+removed; a series master is always rejected. Pressing **Remove** again
+for an already removed occurrence does nothing. If an event was renamed or
+moved since the question, that one is skipped and the others are still
+removed. Dates are accepted only from today through 62 days ahead.
 
 An updated description is read by your existing morning routine only if that
 routine includes the calendar description in its notification or TTS. If you
