@@ -414,7 +414,9 @@ class WibiDoctorVisitCard extends HTMLElement {
       day: this.days?.find(d => d.date === this.day)?.label, [notice?.time_field]: this.el.arrival.value};
     this.el.body.textContent = this.reviewed.replace(/\{(\w+)\}/g, (token, key) => fields[key] || token);
     this.el.form.disabled = Boolean(this.busy || this.sent || !notice);
-    this.el.draft.contentEditable = String(!this.el.form.disabled);
+    // Rewriting the attribute on every keystroke could interrupt an IME composition.
+    const editable = String(!this.el.form.disabled);
+    if (this.el.draft.contentEditable !== editable) this.el.draft.contentEditable = editable;
     this.editor.refresh();
     const unsaved = this.el.parentName.value.trim() !== (this.parentName ?? "");
     this.el.saveName.disabled = !unsaved;
@@ -436,8 +438,9 @@ class WibiDoctorVisitCard extends HTMLElement {
   }
 
   async translate() {
+    // Read the draft before run() locks the editor, which ends any composition in progress.
+    const source = this.editor.value;
     await this.run("Translating…", async () => {
-      const source = this.editor.value;
       const result = await this.call("translate_doctor_visit", {
         template: source, kind: this.el.kind.value, time: this.el.arrival.value || "unknown", day: this.day,
       });

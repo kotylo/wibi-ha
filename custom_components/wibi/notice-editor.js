@@ -37,7 +37,9 @@ export class NoticeEditor {
       this.insert(event.clipboardData.getData("text/plain").replace(/\r\n?/g, "\n"));
     };
     input.ondrop = event => event.preventDefault();
-    input.oninput = event => { if (!event.isComposing) this.read(); };
+    // Keep the value current during IME composition (Android keyboards, voice typing) so an action
+    // taken before the composition ends does not read stale text; only re-render once it ends.
+    input.oninput = event => this.read(event.isComposing);
     input.oncompositionend = () => this.read();
     input.onfocus = input.onblur = () => this.refresh();
     input.onkeyup = input.onpointerup = () => this.refresh();
@@ -105,8 +107,13 @@ export class NoticeEditor {
     this.changed();
   }
 
-  read() {
+  read(composing = false) {
     const text = this.input.textContent;
+    if (composing) {
+      this.value = text;
+      this.changed();
+      return;
+    }
     const range = this.range();
     const offset = range ? this.offsets(range)[1] : text.length;
     const found = text.match(tokens) ?? [];

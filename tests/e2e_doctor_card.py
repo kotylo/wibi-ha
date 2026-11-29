@@ -164,6 +164,28 @@ class DoctorCardTests(unittest.TestCase):
             expect(free).to_have_attribute("title", "Dienstag, 28.05. · Schulfrei\nReminder: schulfrei")
             browser.close()
 
+    def test_translate_reads_text_still_being_composed(self):
+        # Android keyboards and voice typing keep text in an IME composition until it is committed.
+        with sync_playwright() as playwright:
+            browser, page = open_card(playwright)
+            page.get_by_label("Child and class").select_option("0")
+            page.get_by_text("Edit message", exact=True).click()
+            draft = page.get_by_role("textbox", name="Message wording")
+            draft.fill("{header} ")
+            draft.press("Control+End")
+            text = "я заберу дитину о 16:30"
+            page.context.new_cdp_session(page).send(
+                "Input.imeSetComposition",
+                {"text": text, "selectionStart": len(text), "selectionEnd": len(text)},
+            )
+            page.evaluate("window.failTranslation = false")
+            page.get_by_role("button", name="Translate to German").click()
+            expect(page.get_by_role("status")).to_contain_text("Translation ready")
+            self.assertEqual(
+                page.evaluate("translationRequest.template"), "{header} " + text
+            )
+            browser.close()
+
     def test_review_and_send(self):
         with sync_playwright() as playwright:
             browser, page = open_card(playwright)
