@@ -257,3 +257,39 @@ remove_calendar_event:
       required: true
       selector:
         text:
+move_calendar_event:
+  name: Move calendar event occurrence
+  description: Move one future Google Calendar occurrence to a new start after checking its start and title, keeping its duration, for example a WiBi reminder when the school postpones an activity. Never moves an entire repeating series.
+  fields:
+    entity_id:
+      name: Calendar
+      required: true
+      selector:
+        entity:
+          filter:
+            - domain: calendar
+              integration: google
+    event_id:
+      name: Event occurrence ID
+      description: Exact event_id returned by Get calendar events for reminders, not the recurring series ID.
+      required: true
+      selector:
+        text:
+    expected_start:
+      name: Expected start
+      description: The occurrence start from the calendar snapshot, with UTC offset.
+      required: true
+      selector:
+        text:
+    expected_title:
+      name: Expected title
+      description: The occurrence title from the calendar snapshot.
+      required: true
+      selector:
+        text:
+    new_start:
+      name: New start
+      description: The new start with UTC offset. The end moves by the same amount.
+      required: true
+      selector:
+        text:

@@ -155,6 +155,112 @@ class WibiNotificationTests(unittest.TestCase):
         )
         persistent_notification.async_create.assert_not_called()
 
+    def test_edited_message_is_announced_again_as_changed(self) -> None:
+        scope = models.MessageScope("class-id", "pupil-id")
+        original = models.WibiMessage.from_payload(
+            {"id": "message-id", "topic": "Trip", "content": "<p>Trip on 3.12.</p>"},
+            scope,
+        )
+        read_later = models.WibiMessage.from_payload(
+            {
+                "id": "message-id",
+                "topic": "Trip",
+                "content": "<p>Trip on 3.12.</p>",
+                "isRead": True,
+                "updatedAt": "2026-11-30T10:00:00Z",
+            },
+            scope,
+        )
+        edited = models.WibiMessage.from_payload(
+            {
+                "id": "message-id",
+                "topic": "Trip moved",
+                "content": "<p>Trip moved to 10.12.</p>",
+            },
+            scope,
+        )
+        coordinator = SimpleNamespace(data=[original])
+        hass = SimpleNamespace(bus=SimpleNamespace(async_fire=Mock()))
+        saved = []
+        notifier = notifications.WibiMessageNotifier(
+            hass, coordinator, save_versions=lambda versions: saved.append(versions)
+        )
+        persistent_notification.async_create.reset_mock()
+
+        coordinator.data = [read_later]
+        notifier.async_handle_update()
+        hass.bus.async_fire.assert_not_called()
+
+        coordinator.data = [edited]
+        notifier.async_handle_update()
+        notifier.async_handle_update()
+
+        hass.bus.async_fire.assert_called_once()
+        event_type, event_data = hass.bus.async_fire.call_args.args
+        self.assertEqual(event_type, "wibi_new_message")
+        self.assertTrue(event_data["changed"])
+        self.assertEqual(event_data["id"], "message-id")
+        self.assertEqual(event_data["content"], "Trip moved to 10.12.")
+        self.assertEqual(event_data["previous_topic"], "Trip")
+        self.assertEqual(event_data["previous_content"], "Trip on 3.12.")
+        self.assertEqual(
+            persistent_notification.async_create.call_args.kwargs["title"],
+            "WiBi changed: Trip moved",
+        )
+        self.assertEqual(saved[-1]["message-id"]["topic"], "Trip moved")
+
+    def test_edit_made_while_offline_is_detected_from_stored_versions(
+        self,
+    ) -> None:
+        scope = models.MessageScope("class-id", "pupil-id")
+        before = models.WibiMessage.from_payload(
+            {"id": "message-id", "content": "Old text"}, scope
+        )
+        after = models.WibiMessage.from_payload(
+            {"id": "message-id", "content": "New text"}, scope
+        )
+        stored = {
+            "message-id": {
+                "fingerprint": before.source_fingerprint,
+                "topic": "",
+                "content": "Old text",
+            }
+        }
+        coordinator = SimpleNamespace(data=[after])
+        hass = SimpleNamespace(bus=SimpleNamespace(async_fire=Mock()))
+        notifier = notifications.WibiMessageNotifier(
+            hass, coordinator, known_versions=stored
+        )
+
+        notifier.async_handle_update()
+
+        event_data = hass.bus.async_fire.call_args.args[1]
+        self.assertTrue(event_data["changed"])
+        self.assertEqual(event_data["previous_content"], "Old text")
+
+    def test_new_message_and_edited_owned_message(self) -> None:
+        scope = models.MessageScope("class-id", "pupil-id")
+        owned = models.WibiMessage.from_payload(
+            {"id": "owned", "content": "Mine", "isOwned": True}, scope
+        )
+        owned_edited = models.WibiMessage.from_payload(
+            {"id": "owned", "content": "Mine, edited", "isOwned": True}, scope
+        )
+        fresh = models.WibiMessage.from_payload(
+            {"id": "fresh", "content": "Hello"}, scope
+        )
+        coordinator = SimpleNamespace(data=[owned])
+        hass = SimpleNamespace(bus=SimpleNamespace(async_fire=Mock()))
+        notifier = notifications.WibiMessageNotifier(hass, coordinator)
+
+        coordinator.data = [fresh, owned_edited]
+        notifier.async_handle_update()
+
+        hass.bus.async_fire.assert_called_once()
+        event_data = hass.bus.async_fire.call_args.args[1]
+        self.assertEqual(event_data["id"], "fresh")
+        self.assertFalse(event_data["changed"])
+
     def test_manual_test_event_uses_newest_incoming_message(self) -> None:
         scope = models.MessageScope("class-id", "pupil-id")
         outgoing = models.WibiMessage.from_payload(

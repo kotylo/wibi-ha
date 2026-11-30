@@ -6,6 +6,7 @@ from datetime import datetime
 from functools import partial
 import logging
 from pathlib import Path
+from typing import Any
 
 import voluptuous as vol
 
@@ -21,6 +22,7 @@ from homeassistant.exceptions import (
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.storage import Store
 
 from .api import (
     WibiAuthenticationError,
@@ -52,6 +54,10 @@ from .notifications import WibiMessageNotifier
 
 _LOGGER = logging.getLogger(__name__)
 
+# Known message versions survive restarts so edits made meanwhile are noticed.
+MESSAGE_VERSIONS_STORAGE_VERSION = 1
+MESSAGE_VERSIONS_SAVE_DELAY = 10
+
 type WibiConfigEntry = ConfigEntry[WibiDataUpdateCoordinator]
 
 
@@ -76,11 +82,23 @@ async def async_setup_entry(hass: HomeAssistant, entry: WibiConfigEntry) -> bool
     _async_register_services(hass, entry, coordinator)
     async_register_doctor_services(hass, entry)
     async_register_calendar_services(hass)
+    version_store: Store[dict[str, Any]] = Store(
+        hass, MESSAGE_VERSIONS_STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}.messages"
+    )
+    stored_versions = await version_store.async_load()
     notifier = WibiMessageNotifier(
         hass,
         coordinator,
         show_persistent_notifications=entry.options.get(
             CONF_PERSISTENT_NOTIFICATIONS, True
+        ),
+        known_versions=(
+            stored_versions.get("messages")
+            if isinstance(stored_versions, dict)
+            else None
+        ),
+        save_versions=lambda versions: version_store.async_delay_save(
+            lambda: {"messages": versions}, MESSAGE_VERSIONS_SAVE_DELAY
         ),
     )
     entry.async_on_unload(coordinator.async_add_listener(notifier.async_handle_update))

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 import yaml
@@ -34,12 +35,21 @@ data:
   can_confirm: false
   signature_required: false
   is_done: false
+  changed: false
   replies: []
 """
 
 
+MessageVersions = dict[str, dict[str, str]]
+
+
 class WibiMessageNotifier:
-    """Announce incoming messages discovered after the initial sync."""
+    """Announce incoming messages discovered after the initial sync.
+
+    Messages are announced again with ``changed: true`` when the school edits
+    their topic or text. Known versions can be persisted between restarts so
+    an edit made while Home Assistant was down is still noticed.
+    """
 
     def __init__(
         self,
@@ -47,14 +57,28 @@ class WibiMessageNotifier:
         coordinator: WibiDataUpdateCoordinator,
         *,
         show_persistent_notifications: bool = True,
+        known_versions: MessageVersions | None = None,
+        save_versions: Callable[[MessageVersions], None] | None = None,
     ) -> None:
         self._hass = hass
         self._coordinator = coordinator
         self._show_persistent_notifications = show_persistent_notifications
+        self._save_versions = save_versions
+        self._versions: MessageVersions = {
+            message_id: dict(version)
+            for message_id, version in (known_versions or {}).items()
+            if isinstance(version, dict)
+        }
+        # Messages unknown at startup are seeded silently; stored versions of
+        # known messages are kept so the next poll can detect offline edits.
+        for message in coordinator.data:
+            self._versions.setdefault(message.id, _version(message))
         self._known_ids = {message.id for message in coordinator.data}
+        self._known_ids.update(self._versions)
         self._known_reply_ids = {
             reply.id for message in coordinator.data for reply in message.replies
         }
+        self._persist()
 
     @callback
     def async_handle_update(self) -> None:
@@ -64,6 +88,14 @@ class WibiMessageNotifier:
             message
             for message in messages
             if message.id not in self._known_ids and not message.is_owned
+        ]
+        changed_messages = [
+            (message, previous)
+            for message in messages
+            if message.id in self._known_ids
+            and not message.is_owned
+            and (previous := self._versions.get(message.id)) is not None
+            and previous.get("fingerprint") != message.source_fingerprint
         ]
         new_replies = [
             (message, reply)
@@ -75,17 +107,24 @@ class WibiMessageNotifier:
         self._known_reply_ids.update(
             reply.id for message in messages for reply in message.replies
         )
+        versions_changed = False
+        for message in messages:
+            version = _version(message)
+            if self._versions.get(message.id) != version:
+                self._versions[message.id] = version
+                versions_changed = True
+        if versions_changed:
+            self._persist()
 
         for message in reversed(new_messages):
-            event_data = message.as_dict()
-            self._hass.bus.async_fire(EVENT_NEW_MESSAGE, event_data)
-            if self._show_persistent_notifications:
-                persistent_notification.async_create(
-                    self._hass,
-                    _notification_body(message.sender, message.content),
-                    title=f"WiBi: {message.topic or message.message_type}",
-                    notification_id=f"{DOMAIN}_{message.id}",
-                )
+            self._announce(message, message.as_dict() | {"changed": False}, "WiBi")
+        for message, previous in reversed(changed_messages):
+            event_data = message.as_dict() | {
+                "changed": True,
+                "previous_topic": previous.get("topic", ""),
+                "previous_content": previous.get("content", ""),
+            }
+            self._announce(message, event_data, "WiBi changed")
         for message, reply in reversed(new_replies):
             event_data = _reply_event_data(message, reply)
             self._hass.bus.async_fire(EVENT_NEW_MESSAGE, event_data)
@@ -96,6 +135,31 @@ class WibiMessageNotifier:
                     title=f"WiBi reply: {message.topic or message.message_type}",
                     notification_id=f"{DOMAIN}_reply_{reply.id}",
                 )
+
+    def _announce(
+        self, message: WibiMessage, event_data: dict[str, object], label: str
+    ) -> None:
+        self._hass.bus.async_fire(EVENT_NEW_MESSAGE, event_data)
+        if self._show_persistent_notifications:
+            persistent_notification.async_create(
+                self._hass,
+                _notification_body(message.sender, message.content),
+                title=f"{label}: {message.topic or message.message_type}",
+                notification_id=f"{DOMAIN}_{message.id}",
+            )
+
+    def _persist(self) -> None:
+        if self._save_versions is not None:
+            self._save_versions(self._versions)
+
+
+def _version(message: WibiMessage) -> dict[str, str]:
+    """Remember what is needed to detect and describe a later edit."""
+    return {
+        "fingerprint": message.source_fingerprint,
+        "topic": message.topic,
+        "content": message.content,
+    }
 
 
 @callback
@@ -148,6 +212,7 @@ def _reply_event_data(message: WibiMessage, reply: WibiReply) -> dict[str, objec
             "can_confirm": False,
             "signature_required": False,
             "is_reply": True,
+            "changed": False,
             "parent_message_id": message.id,
             "reply": reply.as_dict(),
         }

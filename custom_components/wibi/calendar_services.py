@@ -1,4 +1,4 @@
-"""Expose optional Google Calendar reminder and removal actions to scripts."""
+"""Expose optional Google Calendar reminder, move and removal actions to scripts."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from homeassistant.exceptions import (
 from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.util import dt as dt_util
 
+from .calendar_moves import CalendarMoveError, async_move_calendar_occurrence
 from .calendar_removals import (
     CalendarRemovalError,
     async_remove_calendar_occurrence,
@@ -32,6 +33,7 @@ SERVICES = (
     "get_calendar_events",
     "append_calendar_reminder",
     "remove_calendar_event",
+    "move_calendar_event",
 )
 
 
@@ -151,6 +153,32 @@ def async_register_calendar_services(hass: HomeAssistant) -> None:
                 await _refresh(entity)
             return result
 
+    async def move_event(call: ServiceCall) -> dict[str, object]:
+        await _check_access(hass, call, POLICY_CONTROL)
+        entity, api = _google_calendar(hass, call.data["entity_id"])
+        from gcal_sync.exceptions import ApiException
+
+        async with locks.setdefault(entity.calendar_id, asyncio.Lock()):
+            try:
+                result = await async_move_calendar_occurrence(
+                    api,
+                    entity.calendar_id,
+                    event_id=call.data["event_id"],
+                    expected_start=call.data["expected_start"],
+                    expected_title=call.data["expected_title"],
+                    new_start=call.data["new_start"],
+                    now=dt_util.now(),
+                )
+            except CalendarMoveError as error:
+                raise ServiceValidationError(str(error)) from error
+            except ApiException as error:
+                raise HomeAssistantError(
+                    "Unable to move Google Calendar event"
+                ) from error
+            if result["moved"]:
+                await _refresh(entity)
+            return result
+
     hass.services.async_register(
         DOMAIN,
         SERVICES[0],
@@ -189,6 +217,21 @@ def async_register_calendar_services(hass: HomeAssistant) -> None:
                 vol.Required("event_id"): cv.string,
                 vol.Required("expected_start"): cv.datetime,
                 vol.Required("expected_title"): cv.string,
+            }
+        ),
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICES[3],
+        move_event,
+        schema=vol.Schema(
+            {
+                vol.Required("entity_id"): cv.entity_domain("calendar"),
+                vol.Required("event_id"): cv.string,
+                vol.Required("expected_start"): cv.datetime,
+                vol.Required("expected_title"): cv.string,
+                vol.Required("new_start"): cv.datetime,
             }
         ),
         supports_response=SupportsResponse.OPTIONAL,

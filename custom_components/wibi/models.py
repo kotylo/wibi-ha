@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from hashlib import sha256
 from html import escape
 from html.parser import HTMLParser
 import re
@@ -116,6 +117,9 @@ class WibiMessage:
     signature_required: bool
     is_done: bool
     replies: tuple[WibiReply, ...] = ()
+    # Fingerprint of the raw topic and content as WiBi sent them; it detects
+    # teacher edits independently of how this integration renders the HTML.
+    source_fingerprint: str = field(default="", compare=False)
 
     @classmethod
     def from_payload(
@@ -164,6 +168,9 @@ class WibiMessage:
             signature_required=bool(payload.get("signatureRequired")),
             is_done=bool(payload.get("isDone")),
             replies=replies,
+            source_fingerprint=_fingerprint(
+                _text(payload.get("topic")), _text(payload.get("content"))
+            ),
         )
 
     @property
@@ -357,6 +364,10 @@ def _normalize_rendered(value: str) -> str:
     lines = [re.sub(r"[ \t\f\v]+", " ", line).strip() for line in value.splitlines()]
     rendered = re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
     return re.sub(r"<(b|i|u|s|code|pre)></\1>", "", rendered)
+
+
+def _fingerprint(*parts: str) -> str:
+    return sha256("\x1f".join(parts).encode()).hexdigest()
 
 
 def _text(value: Any) -> str:

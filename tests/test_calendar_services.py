@@ -73,7 +73,12 @@ def load_services():
     )
     modules["gcal_sync.exceptions"].ApiException = ApiException
     with patch.dict(sys.modules, modules):
-        for filename in ("calendar_reminders", "calendar_removals", "calendar_services"):
+        for filename in (
+            "calendar_reminders",
+            "calendar_removals",
+            "calendar_moves",
+            "calendar_services",
+        ):
             spec = spec_from_file_location(
                 f"wibi_test_calendar_services.{filename}", root / f"{filename}.py"
             )
@@ -293,9 +298,47 @@ class CalendarServiceTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(Unauthorized):
             await self.handlers["remove_calendar_event"](call)
 
+    async def test_move_passes_snapshot_checks_and_refreshes(self):
+        call = self.call(
+            "move_calendar_event",
+            event_id="reminder123",
+            expected_start="2026-12-03T19:00:00+01:00",
+            expected_title="Pack sports shoes",
+            new_start="2026-12-10T19:00:00+01:00",
+        )
+        with patch.object(
+            services,
+            "async_move_calendar_occurrence",
+            AsyncMock(return_value={"moved": True}),
+        ) as helper:
+            await self.handlers["move_calendar_event"](call)
+        kwargs = helper.await_args.kwargs
+        self.assertEqual(
+            kwargs["new_start"], datetime.fromisoformat("2026-12-10T19:00:00+01:00")
+        )
+        self.assertEqual(kwargs["expected_title"], "Pack sports shoes")
+        self.entity.coordinator.async_refresh.assert_awaited_once()
+
+    async def test_stale_move_is_validation_error_without_refresh(self):
+        call = self.call(
+            "move_calendar_event",
+            event_id="reminder123",
+            expected_start="2026-12-03T19:00:00+01:00",
+            expected_title="Pack sports shoes",
+            new_start="2026-12-10T19:00:00+01:00",
+        )
+        with patch.object(
+            services,
+            "async_move_calendar_occurrence",
+            AsyncMock(side_effect=services.CalendarMoveError("renamed")),
+        ):
+            with self.assertRaisesRegex(ServiceValidationError, "renamed"):
+                await self.handlers["move_calendar_event"](call)
+        self.entity.coordinator.async_refresh.assert_not_awaited()
+
     async def test_unregister_removes_all_actions(self):
         services.async_unregister_calendar_services(self.hass)
-        self.assertEqual(self.hass.services.async_remove.call_count, 3)
+        self.assertEqual(self.hass.services.async_remove.call_count, 4)
 
 
 if __name__ == "__main__":

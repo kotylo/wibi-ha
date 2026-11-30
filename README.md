@@ -30,7 +30,7 @@ Home Assistant exchanges the short-lived callback code for a WiBi API token. The
 
 After setup, `sensor.wibi_messages` contains the total current message count. Its attributes include unread and unconfirmed counts and the 20 newest messages. Each message has a `content` field with paragraphs, line breaks, and lists rendered as `- ` lines. Its `contentHtml` field contains Telegram-compatible HTML that also retains supported formatting such as bold, italic, underline, strikethrough, code, and links. When a message has direct-answer replies, its `replies` list contains each reply's ID, sender, timestamps, plain-text content, formatted `contentHtml`, and `is_incoming` flag. The complete, untruncated list is available through the `wibi.get_messages` action.
 
-The first synchronization establishes a baseline and does not generate old-message alerts. After that, each newly discovered incoming message or direct-answer reply fires a `wibi_new_message` event containing the item fields and, by default, creates a persistent Home Assistant notification. To disable persistent notifications, open WiBi under **Settings → Devices & services**, select **Configure → Notification settings**, and turn off **Show persistent notifications**. Events continue to fire with this option disabled. To exercise an automation manually, select **Configure → Send test event**. This immediately fires `wibi_new_message` with the newest cached incoming message, without creating a persistent notification or changing anything in WiBi. Reply events include `is_reply: true`, `parent_message_id`, and a nested `reply` object; their `content` and `contentHtml` fields contain the reply itself, so existing automations can forward it unchanged. WiBi's web client does not expose a reusable live notification connection, so the integration polls every five minutes. The normal maximum detection delay is therefore five minutes, comfortably below 15 minutes.
+The first synchronization establishes a baseline and does not generate old-message alerts. After that, each newly discovered incoming message or direct-answer reply fires a `wibi_new_message` event containing the item fields and, by default, creates a persistent Home Assistant notification. To disable persistent notifications, open WiBi under **Settings → Devices & services**, select **Configure → Notification settings**, and turn off **Show persistent notifications**. Events continue to fire with this option disabled. To exercise an automation manually, select **Configure → Send test event**. This immediately fires `wibi_new_message` with the newest cached incoming message, without creating a persistent notification or changing anything in WiBi. Reply events include `is_reply: true`, `parent_message_id`, and a nested `reply` object; their `content` and `contentHtml` fields contain the reply itself, so existing automations can forward it unchanged. When the school edits an announced message, the same event fires again with `changed: true` and the earlier `previous_topic` and `previous_content` (see [Edited messages and moved dates](#edited-messages-and-moved-dates)); other events carry `changed: false`. WiBi's web client does not expose a reusable live notification connection, so the integration polls every five minutes. The normal maximum detection delay is therefore five minutes, comfortably below 15 minutes.
 
 To forward the event as a push notification through the Home Assistant Companion app, create an automation using your phone's notify action:
 
@@ -281,6 +281,13 @@ variables:
   fallback_evening_time: "19:00"
   fallback_morning_time: "07:00"
   school_run_title_pattern: "should bring .+ to school|^pick .+ up\\b"
+  # An edited message arrives again with changed: true and its previous text.
+  changed: "{{ trigger.event.data.get('changed', false) == true }}"
+  # Telegram callback ids; an edit gets fresh ones so the original's
+  # still-pending questions are not answered by the new buttons.
+  callback_base: >-
+    {{ trigger.event.data.id | replace('-', '')
+       ~ ('c' ~ (now().timestamp() | int % 100000) if changed else '') }}
 triggers:
   - trigger: event
     event_type: wibi_new_message
@@ -294,6 +301,30 @@ actions:
       start_date_time: "{{ now().isoformat() }}"
       end_date_time: "{{ (now() + timedelta(days=7)).isoformat() }}"
     response_variable: calendar_snapshot
+
+  # Reminders this automation created earlier (their description starts with
+  # "WiBi reminder:"); the AI may propose moving them when dates change.
+  - action: wibi.get_calendar_events
+    data:
+      entity_id: "{{ calendar_entity }}"
+      start_date_time: "{{ now().isoformat() }}"
+      end_date_time: "{{ (now() + timedelta(days=62)).isoformat() }}"
+    response_variable: planned_snapshot
+  - variables:
+      wibi_reminders: >-
+        {% set ns = namespace(events=[]) %}
+        {% for event in planned_snapshot.events
+              if not event.all_day and event.event_id and not event.recurring
+              and (event.description or '') is match('WiBi reminder:') %}
+          {% set start = as_datetime(event.start, none) %}
+          {% if start is not none and start.tzinfo is not none and start > now() %}
+            {% set ns.events = ns.events + [{'reminder_index': ns.events | count,
+                 'event_id': event.event_id, 'title': event.title,
+                 'start': event.start, 'end': event.end,
+                 'description': event.description}] %}
+          {% endif %}
+        {% endfor %}
+        {{ ns.events }}
 
   - action: ai_task.generate_data
     data:
@@ -313,7 +344,8 @@ actions:
         morning. Prefer appending a reminder to a relevant existing routine at
         a useful time on the activity day or the preceding evening. Match both
         the routine's purpose and its time. Edit only the listed occurrence,
-        never a repeating series. Do not move or rename existing events.
+        never a repeating series. Do not rename existing events, and move them
+        only through event_moves as described below.
 
         Cover every actionable date independently, including multiple dates in
         one message. An explicit early school closing time requires a pickup
@@ -359,6 +391,33 @@ actions:
         removal separately. Use an empty array when there are none. For
         example, "am 7.12. und 8.12. ist schulfrei" gives both dates.
 
+        Moved dates: when the message says that an activity, deadline, closing
+        time or other dated item is postponed, brought forward or moved to
+        another date or time ("verschoben", "verlegt", or a date that differs
+        from the previous version of an edited message), check the planned
+        WiBi reminders listed below. For each reminder that belongs to the
+        moved item, put one object in event_moves:
+        {"reminder_index":0,
+         "new_datetime":"ISO 8601 local start date and time with UTC offset",
+         "reason":"what moved, from when to when"}
+        Keep the reminder's relation to the item: a preparation reminder the
+        evening before moves to the evening before the new date at the same
+        clock time; a pickup at the activity time moves to the new time. Copy
+        reminder_index from the planned list; never invent one. Do not also
+        propose create or append actions for a reminder you move. When the
+        moved item has no planned reminder, propose actions for the new date
+        as usual. Use an empty event_moves array when nothing moved.
+
+        {% if changed %}
+        IMPORTANT: this is an EDITED version of an earlier school message
+        that was already processed. Start the summary by saying briefly what
+        changed. Propose actions only for items that are new or changed;
+        reminders for unchanged items already exist.
+        Previous topic: {{ trigger.event.data.previous_topic }}
+        Previous text:
+        {{ trigger.event.data.previous_content }}
+        {% endif %}
+
         If the date or a useful reminder time cannot be determined for a
         non-homework item, explain that in the summary and omit only that item;
         still propose actions for other dates with known times. Avoid duplicating
@@ -379,8 +438,8 @@ actions:
 
         Return exactly one valid JSON object and nothing else. Do not wrap it
         in Markdown or a code fence. Use double quotes for all JSON property
-        names and strings. The object has summary (a spoken string), actions (an array) and
-        school_free_dates (an array of YYYY-MM-DD strings). Each action must
+        names and strings. The object has summary (a spoken string), actions (an array),
+        school_free_dates (an array of YYYY-MM-DD strings) and event_moves (an array). Each action must
         follow one of these two contracts:
 
         {"type":"append_calendar_reminder",
@@ -403,7 +462,7 @@ actions:
         briefly in reason so the user can review it in Telegram.
 
         Example response:
-        {"summary":"Tuesday's outdoor art class will go ahead if it stays dry. Pack a sketchbook.","actions":[{"type":"append_calendar_reminder","event_index":0,"description":"If it stays dry, pack a sketchbook for Tuesday's outdoor art class.","reason":"The Tuesday before-school routine is early enough to pack the sketchbook."}],"school_free_dates":[]}
+        {"summary":"Tuesday's outdoor art class will go ahead if it stays dry. Pack a sketchbook.","actions":[{"type":"append_calendar_reminder","event_index":0,"description":"If it stays dry, pack a sketchbook for Tuesday's outdoor art class.","reason":"The Tuesday before-school routine is early enough to pack the sketchbook."}],"school_free_dates":[],"event_moves":[]}
 
         Fictional homework example: Today, read page 8 of the worksheet, choose
         one question to discuss with a parent, and have the parent initial the
@@ -421,6 +480,9 @@ actions:
 
         Calendar occurrences for lookup only (next seven days):
         {{ calendar_snapshot.events | to_json }}
+
+        Planned WiBi reminders that may be moved (next two months):
+        {{ wibi_reminders | to_json }}
 
         Topic: {{ trigger.event.data.topic }}
         Sender: {{ trigger.event.data.sender }}
@@ -499,6 +561,33 @@ actions:
           {% endfor %}
         {% endif %}
         {{ ns.dates | unique | sort | list }}
+      # Moves of planned WiBi reminders, checked against the planned list.
+      valid_moves: >-
+        {% set proposed = ai_response.get('event_moves', [])
+             if ai_response is mapping else [] %}
+        {% set ns = namespace(moves=[], ids=[]) %}
+        {% if proposed is sequence and proposed is not string
+              and proposed is not mapping %}
+          {% for move in proposed if move is mapping %}
+            {% set index = move.get('reminder_index') %}
+            {% set new_start = as_datetime(move.get('new_datetime'), none) %}
+            {% if index is integer and 0 <= index < wibi_reminders | count
+                  and new_start is not none and new_start.tzinfo is not none
+                  and new_start > now() %}
+              {% set event = wibi_reminders[index] %}
+              {% set start = as_datetime(event.start, none) %}
+              {% if start is not none and start > now() and start != new_start
+                    and event.event_id not in ns.ids %}
+                {% set ns.ids = ns.ids + [event.event_id] %}
+                {% set ns.moves = ns.moves + [{'event_id': event.event_id,
+                     'title': event.title, 'start': event.start,
+                     'new_start': new_start.isoformat(),
+                     'reason': move.get('reason') if move.get('reason') is string else ''}] %}
+              {% endif %}
+            {% endif %}
+          {% endfor %}
+        {% endif %}
+        {{ ns.moves }}
 
   # Remember school-free days so the notice card marks them and blocks notices.
   - if: "{{ school_free_dates | count > 0 }}"
@@ -508,7 +597,7 @@ actions:
         data:
           dates: "{{ school_free_dates }}"
           note: "{{ trigger.event.data.topic }}"
-  # Removal and new-event questions wait for their answers independently.
+  # Removal, move and new-event questions wait for their answers independently.
   - parallel:
       - alias: Suggest removing school runs on school-free days
         sequence:
@@ -524,7 +613,7 @@ actions:
                    '%Y-%m-%d').date() - now().date()).days + 2)).isoformat() }}
             response_variable: school_free_snapshot
           - variables:
-              removal_token: "{{ trigger.event.data.id | replace('-', '') }}"
+              removal_token: "{{ callback_base }}"
               school_run_events: >-
                 {% set ns = namespace(events=[]) %}
                 {% for event in school_free_snapshot.events
@@ -598,6 +687,75 @@ actions:
                     event_id: "{{ repeat.item.event_id }}"
                     expected_start: "{{ repeat.item.start }}"
                     expected_title: "{{ repeat.item.title }}"
+      - alias: Suggest moving planned reminders to the new dates
+        sequence:
+          - condition: template
+            value_template: "{{ valid_moves | count > 0 }}"
+          - action: telegram_bot.send_message
+            data:
+              chat_id: 123456789
+              parse_mode: plain_text
+              message: |-
+                📅 Move events:
+                {%- set days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] %}
+                {%- for move in valid_moves %}
+                {%- set old = as_datetime(move.start) | as_local %}
+                {%- set new = as_datetime(move.new_start) | as_local %}
+                • {{ move.title }}
+                  {{ days[old.weekday()] }} {{ old.strftime('%d.%m %H:%M') }} → {{ days[new.weekday()] }} {{ new.strftime('%d.%m %H:%M') }}
+                {%- if move.reason %}
+                  {{ move.reason }}
+                {%- endif %}
+                {%- endfor %}
+
+                Move these calendar events?
+              inline_keyboard:
+                - >-
+                  📅 Move:/wibi_mv_yes_{{ callback_base }},
+                  Cancel:/wibi_mv_no_{{ callback_base }}
+          - wait_for_trigger:
+              - trigger: event
+                event_type: telegram_callback
+                event_data:
+                  chat_id: 123456789
+                  data: "/wibi_mv_yes_{{ callback_base }}"
+              - trigger: event
+                event_type: telegram_callback
+                event_data:
+                  chat_id: 123456789
+                  data: "/wibi_mv_no_{{ callback_base }}"
+            timeout: "24:00:00"
+            continue_on_timeout: true
+          - condition: template
+            value_template: "{{ wait.trigger is not none }}"
+          - variables:
+              move_confirmed: >-
+                {{ wait.trigger.event.data['data'] == '/wibi_mv_yes_' ~ callback_base }}
+          - action: telegram_bot.answer_callback_query
+            continue_on_error: true
+            data:
+              callback_query_id: "{{ wait.trigger.event.data['id'] | int }}"
+              message: "{{ 'Moving events' if move_confirmed else 'Nothing moved' }}"
+          - action: telegram_bot.edit_replymarkup
+            continue_on_error: true
+            data:
+              chat_id: "{{ wait.trigger.event.data['chat_id'] | int }}"
+              message_id: "{{ wait.trigger.event.data['message']['message_id'] | int }}"
+              inline_keyboard: []
+          - condition: template
+            value_template: "{{ move_confirmed }}"
+          # Each move rechecks the event; one stale event does not stop the rest.
+          - repeat:
+              for_each: "{{ valid_moves }}"
+              sequence:
+                - action: wibi.move_calendar_event
+                  continue_on_error: true
+                  data:
+                    entity_id: "{{ calendar_entity }}"
+                    event_id: "{{ repeat.item.event_id }}"
+                    expected_start: "{{ repeat.item.start }}"
+                    expected_title: "{{ repeat.item.title }}"
+                    new_start: "{{ repeat.item.new_start }}"
       - alias: Confirm proposed calendar actions
         sequence:
           - repeat:
@@ -606,7 +764,7 @@ actions:
                 - variables:
                     calendar_action: "{{ repeat.item }}"
                     callback_token: >-
-                      {{ trigger.event.data.id | replace('-', '') }}_{{ repeat.index }}
+                      {{ callback_base }}_{{ repeat.index }}
                     target_event: >-
                       {{ calendar_snapshot.events[calendar_action.event_index]
                          if calendar_action.type == 'append_calendar_reminder' else {} }}
@@ -632,7 +790,7 @@ actions:
                       Reason: {{ calendar_action.reason }}
                     inline_keyboard:
                       - >-
-                        Yes:/wibi_yes_{{ trigger.event.data.id | replace('-', '') }}_{{ repeat.index }}, No:/wibi_no_{{ trigger.event.data.id | replace('-', '') }}_{{ repeat.index }}
+                        Yes:/wibi_yes_{{ callback_base }}_{{ repeat.index }}, No:/wibi_no_{{ callback_base }}_{{ repeat.index }}
 
                 # Match the direct telegram_callback event, not the event entity's
                 # retained attributes. Repeated presses still fire separate events.
@@ -643,13 +801,13 @@ actions:
                       event_data:
                         chat_id: 123456789
                         data: >-
-                          /wibi_yes_{{ trigger.event.data.id | replace('-', '') }}_{{ repeat.index }}
+                          /wibi_yes_{{ callback_base }}_{{ repeat.index }}
                     - trigger: event
                       event_type: telegram_callback
                       event_data:
                         chat_id: 123456789
                         data: >-
-                          /wibi_no_{{ trigger.event.data.id | replace('-', '') }}_{{ repeat.index }}
+                          /wibi_no_{{ callback_base }}_{{ repeat.index }}
                   timeout: "24:00:00"
                   continue_on_timeout: true
 
@@ -761,6 +919,39 @@ WiBi serializes its own edits to a calendar; a separate client editing between
 the final read and patch can still race with the change. This adapter depends
 on Home Assistant's Google runtime and `gcal_sync` interfaces and requires a
 writable Google connection; ordinary WiBi messaging needs no Google setup.
+
+#### Edited messages and moved dates
+
+When the school edits a message that was already announced, WiBi fires
+`wibi_new_message` again for the same `id` with `changed: true`, plus
+`previous_topic` and `previous_content` holding the earlier version. New
+messages and replies carry `changed: false`. An edit is detected from the
+topic and text as WiBi sent them, so reading or acknowledging a message does
+not count. Known versions are stored, so an edit made while Home Assistant was
+restarting is announced on the next poll. The persistent notification of an
+edited message replaces the original's, titled "WiBi changed: …".
+
+The example passes the previous version to the AI and asks it to say what
+changed and to propose actions only for new or changed items. Edited messages
+get fresh Telegram button tokens, so questions still pending from the original
+are not answered by the new buttons.
+
+The example also lists the timed, non-repeating events whose description
+starts with `WiBi reminder:` (those created by this automation) for the next
+62 days. When a message says an item moved to another date or time, the AI
+returns `event_moves`, each naming a `reminder_index` from that list and the
+`new_datetime`. A preparation reminder the evening before moves with the
+item to the evening before the new date. One Telegram message lists every
+move with **Move** and **Cancel** buttons; **Move** calls
+`wibi.move_calendar_event` for each. Reminders appended to a routine
+occurrence are not moved, because moving a routine would be wrong; the AI
+proposes a new reminder on the new date instead.
+
+`wibi.move_calendar_event` moves one occurrence by its exact `event_id` to
+`new_start`, keeping its duration. It checks that the title and start are
+still the ones shown, that the event has not started and that the new start is
+in the future. Series masters are always rejected. Pressing **Move** again for
+an already moved event does nothing.
 
 #### School-free days
 
