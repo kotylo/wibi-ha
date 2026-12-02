@@ -37,6 +37,7 @@ from .notice_templates import (
 )
 from .notice_translation import compose_instructions, composed_notice
 from .school_free_days import upcoming_school_free_days, update_school_free_days
+from .sick_days import add_sick_day, sick_dates
 
 
 def async_register_doctor_services(hass, entry):
@@ -69,9 +70,12 @@ def async_register_doctor_services(hass, entry):
         )
         return {"name": await parent_name(call)}
 
-    def picker_days(today):
+    def picker_days(today, pupil=None):
         free = upcoming_school_free_days(entry.data.get("school_free_days"), today)
-        return school_days(today, free)
+        sick = sick_dates(
+            entry.data.get("sick_days"), today, pupil["id"] if pupil else None
+        )
+        return school_days(today, free, sick)
 
     async def set_school_free(call):
         today = dt_util.now().date()
@@ -118,7 +122,7 @@ def async_register_doctor_services(hass, entry):
         )
         signature = await parent_name(call)
         return {
-            "days": picker_days(now.date()),
+            "days": picker_days(now.date(), selected),
             "next_day_at": midnight.timestamp(),
             "parent_name": signature,
             "letter": letter_parts(options, now.hour, bool(signature)),
@@ -133,12 +137,8 @@ def async_register_doctor_services(hass, entry):
                     "topic": notice.topic,
                     "time_field": notice.time_field,
                     **{
-                        ("date_" if dated else "")
-                        + ("timed" if timed else "unknown"): options[
-                            notice.option(timed, dated)
-                        ]
-                        for dated in (False, True)
-                        for timed in (False, True)
+                        variant: options[option]
+                        for variant, (option, _, _) in notice.variants().items()
                     },
                 }
                 for kind, notice in NOTICES.items()
@@ -189,7 +189,7 @@ def async_register_doctor_services(hass, entry):
                 (
                     n.time_field
                     for n in NOTICES.values()
-                    if "{" + n.time_field + "}" in draft
+                    if n.time_field and "{" + n.time_field + "}" in draft
                 ),
                 None,
             )
@@ -255,20 +255,27 @@ def async_register_doctor_services(hass, entry):
         pupil = select_pupil(await pupils(), data.get("pupil_id"), data.get("class_id"))
         now = dt_util.now()
         day = ""
-        dated = False
+        dated = tomorrow = False
+        days = picker_days(now.date(), pupil)
+        if days[0].get("sick") and "day" not in data:
+            raise ValueError(f"{pupil['first_name']} is already reported sick today.")
         if "day" in data:
-            days = picker_days(now.date())
             selected = next((d for d in days if d["date"] == data["day"]), None)
             if selected is not None and selected.get("school_free"):
                 raise ValueError("There is no school that day. Choose another day.")
+            if selected is not None and selected.get("sick"):
+                raise ValueError(
+                    f"{pupil['first_name']} is already reported sick that day. Choose another day."
+                )
             if selected is None or not open_day(selected):
                 raise ValueError(
                     "Choose a weekday in the current picker. Reload the roster."
                 )
             day = selected["label"]
             dated = selected["date"] != days[0]["date"]
-        time = data[notice.time_field] or "unknown"
-        option = notice.option(time != "unknown", dated)
+            tomorrow = notice.tomorrow and selected["date"] == days[1]["date"]
+        time = data.get(notice.time_field) or "unknown"
+        option = notice.option(time != "unknown", dated, tomorrow)
         template = data.get("template", options[option])
         parent = await parent_name(call)
         body = render_message(
@@ -279,7 +286,8 @@ def async_register_doctor_services(hass, entry):
             day,
             parent,
             letter_parts(options, now.hour, bool(parent) and "{name}" not in template),
-            dated=dated,
+            # The tomorrow wording names the day itself, so {day} stays optional.
+            dated=dated and not tomorrow,
         )
         if "expected_message" in data and body != data["expected_message"]:
             raise ValueError("The message changed. Reload and review the preview.")
@@ -308,6 +316,20 @@ def async_register_doctor_services(hass, entry):
                 hass.config_entries.async_update_entry(
                     entry, data={**entry.data, "last_notice_at": timestamp()}
                 )
+        if notice.blocks_day:
+            # No other notice makes sense for a child who is home sick that day.
+            hass.config_entries.async_update_entry(
+                entry,
+                data={
+                    **entry.data,
+                    "sick_days": add_sick_day(
+                        entry.data.get("sick_days"),
+                        data.get("day", days[0]["date"]),
+                        pupil["id"],
+                        now.date(),
+                    ),
+                },
+            )
         return {"message_id": message_id, "teacher_ids": ids}
 
     def register(name, handler, fields, supports_response):
@@ -365,7 +387,11 @@ def async_register_doctor_services(hass, entry):
             partial(send, notice),
             {
                 **scope_fields,
-                vol.Optional(notice.time_field, default="unknown"): cv.string,
+                **(
+                    {vol.Optional(notice.time_field, default="unknown"): cv.string}
+                    if notice.time_field
+                    else {}
+                ),
                 vol.Optional("day"): cv.string,
                 vol.Optional("template"): cv.string,
                 vol.Optional("teacher_ids"): [cv.string],

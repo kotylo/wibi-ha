@@ -273,6 +273,74 @@ class DoctorVisitTests(DoctorVisitFixture, unittest.IsolatedAsyncioTestCase):
                     else:
                         self.assertIn(time, expected)
 
+    async def test_sick_notice_says_today_tomorrow_or_the_day(self):
+        notice = (await self.call("get"))["notices"]["sick_day"]
+        self.assertIsNone(notice["time_field"])
+        self.assertEqual(
+            set(notice) - {"topic", "time_field"},
+            {"unknown", "tomorrow_unknown", "date_unknown"},
+        )
+        for day, wording in (
+            ("2030-05-16", "heute"),
+            ("2030-05-17", "morgen"),
+            ("2030-05-20", "am Montag, 20.05."),
+        ):
+            self.clock.return_value += 60
+            await self.call("send", service_kind="sick_day", day=day)
+            payload = self.client.async_send_parent_message.await_args.kwargs
+            self.assertEqual(payload["topic"], "Krankmeldung")
+            self.assertIn(
+                f"Casey ist krank und kann {wording} leider nicht in die Schule kommen.",
+                payload["body"],
+            )
+        self.clock.return_value += 60
+        with self.assertRaisesRegex(ValueError, r"Missing \{day\}"):
+            await self.call(
+                "send",
+                service_kind="sick_day",
+                day="2030-05-21",
+                template=notice["tomorrow_unknown"],
+            )
+
+    async def test_sick_notice_blocks_that_day_for_the_child(self):
+        await self.call("send", service_kind="sick_day", day="2030-05-17")
+        self.assertEqual(self.entry.data["sick_days"], {"2030-05-17": ["a"]})
+        days = {d["date"]: d for d in (await self.call("get"))["days"]}
+        self.assertTrue(days["2030-05-17"]["sick"])
+        self.assertNotIn("sick", days["2030-05-16"])
+        for kind in ("doctor_visit", "sick_day"):
+            self.clock.return_value += 60
+            with self.assertRaisesRegex(ValueError, "already reported sick"):
+                await self.call("send", service_kind=kind, day="2030-05-17")
+        self.client.async_send_parent_message.assert_awaited_once()
+        self.clock.return_value += 60
+        await self.call("send", service_kind="sick_day")
+        self.assertEqual(
+            self.entry.data["sick_days"],
+            {"2030-05-16": ["a"], "2030-05-17": ["a"]},
+        )
+        self.clock.return_value += 60
+        with self.assertRaisesRegex(ValueError, "already reported sick today"):
+            await self.call("send", arrival_time="10:00")
+
+    async def test_sick_translation_has_no_time(self):
+        valid = dict(
+            kind="sick_day",
+            time="unknown",
+            day="2030-05-17",
+            header="Hallo,",
+            footer="Danke!",
+            template="{header}\n\n{child_name} ist am {day} krank.\n\n{footer}",
+        )
+        self.registry.async_call.return_value = {"result": {"text": valid}}
+        result = await self.call("translate", template="завтра хворий", kind="sick_day")
+        self.assertEqual((result["kind"], result["day"]), ("sick_day", "2030-05-17"))
+        self.registry.async_call.return_value = {
+            "result": {"text": {**valid, "time": "09:00"}}
+        }
+        with self.assertRaisesRegex(ValueError, "unsupported notice type or time"):
+            await self.call("translate", template="завтра хворий", kind="sick_day")
+
     async def test_picker_covers_a_month_and_accepts_later_weeks(self):
         days = (await self.call("get"))["days"]
         self.assertEqual(len(days), 31)

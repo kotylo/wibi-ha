@@ -1,6 +1,6 @@
 # Repository Architecture
 
-This repository contains a Home Assistant integration for reading and acknowledging WiBi messages and sending appointment and late pickup notices to class teachers.
+This repository contains a Home Assistant integration for reading and acknowledging WiBi messages and sending appointment, late pickup and sick notices to class teachers.
 
 ## Current structure
 

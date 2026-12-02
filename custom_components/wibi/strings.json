@@ -83,7 +83,7 @@
       },
       "doctor_visit": {
         "title": "School notices and translation",
-        "description": "Use {child_placeholder} once in each wording. Dated messages also need {day_placeholder}. For a known time, include {time_placeholder} for Arzttermin or {pickup_placeholder} for pickup. Optional placeholders are {letter_placeholders}.",
+        "description": "Use {child_placeholder} once in each wording. Dated messages also need {day_placeholder}, except the Krankmeldung wording for tomorrow. For a known time, include {time_placeholder} for Arzttermin or {pickup_placeholder} for pickup. Optional placeholders are {letter_placeholders}.",
         "data": {
           "doctor_template": "Arzttermin · arrival time known",
           "doctor_unknown_template": "Arzttermin · arrival time unknown",
@@ -96,7 +96,10 @@
           "doctor_date_template": "Arzttermin · future day, time known",
           "doctor_date_unknown_template": "Arzttermin · future day, time unknown",
           "pickup_date_template": "Late pickup · future day, time known",
-          "pickup_date_unknown_template": "Late pickup · future day, time unknown"
+          "pickup_date_unknown_template": "Late pickup · future day, time unknown",
+          "sick_template": "Krankmeldung · today",
+          "sick_tomorrow_template": "Krankmeldung · tomorrow",
+          "sick_date_template": "Krankmeldung · later day"
         },
         "data_description": {
           "llm_script": "Choose a script that accepts prompt and returns a response.",

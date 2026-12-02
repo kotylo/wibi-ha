@@ -11,30 +11,50 @@ import re
 @dataclass(frozen=True)
 class Notice:
     topic: str
-    time_field: str
+    time_field: str | None
     prefix: str
+    # Untimed notices can say "tomorrow" instead of naming the next day.
+    tomorrow: bool = False
+    # Once sent, the child is home that day and no further notice is sent for it.
+    blocks_day: bool = False
 
-    def option(self, timed: bool, dated: bool) -> str:
+    def option(self, timed: bool, dated: bool, tomorrow=False) -> str:
         return (
             self.prefix
-            + ("_date" if dated else "")
-            + ("" if timed else "_unknown")
+            + ("_tomorrow" if tomorrow else "_date" if dated else "")
+            + ("" if timed or not self.time_field else "_unknown")
             + "_template"
         )
+
+    def variants(self):
+        """Card variant keys mapped to (option, time field, needs {day})."""
+        timings = (True, False) if self.time_field else (False,)
+        days = [("", False, False), ("date_", True, False)]
+        if self.tomorrow:
+            days.append(("tomorrow_", False, True))
+        return {
+            prefix + ("timed" if timed else "unknown"): (
+                self.option(timed, dated or tomorrow, tomorrow),
+                self.time_field if timed else None,
+                dated,
+            )
+            for prefix, dated, tomorrow in days
+            for timed in timings
+        }
 
 
 NOTICES = {
     "doctor_visit": Notice("Arzttermin", "arrival_time", "doctor"),
     "late_pickup": Notice("Verspätete Abholung", "pickup_time", "pickup"),
+    "sick_day": Notice("Krankmeldung", None, "sick", tomorrow=True, blocks_day=True),
 }
 TIME_SLOTS = tuple(
     f"{hour:02d}:{minute:02d}" for hour in range(8, 18) for minute in (0, 30)
 )
 TEMPLATE_FIELDS = {
-    notice.option(timed, dated): (notice.time_field if timed else None, dated)
+    option: (time_field, dated)
     for notice in NOTICES.values()
-    for dated in (False, True)
-    for timed in (True, False)
+    for option, time_field, dated in notice.variants().values()
 }
 LETTER_DEFAULTS = {
     "header_morning": ("Guten Morgen,",),
@@ -78,6 +98,15 @@ DEFAULT_OPTIONS = {
     ),
     "pickup_date_unknown_template": _letter(
         "ich werde {child_name} am {day} später als vereinbart abholen. Die genaue Abholzeit steht noch nicht fest."
+    ),
+    "sick_template": _letter(
+        "{child_name} ist krank und kann heute leider nicht in die Schule kommen."
+    ),
+    "sick_tomorrow_template": _letter(
+        "{child_name} ist krank und kann morgen leider nicht in die Schule kommen."
+    ),
+    "sick_date_template": _letter(
+        "{child_name} ist krank und kann am {day} leider nicht in die Schule kommen."
     ),
     "source_language": "Auto-detect",
     "target_language": "German",
@@ -123,7 +152,11 @@ def notice_options(saved):
 PICKER_DAYS = 31
 
 
-def school_days(today: date, school_free: dict[str, str] | None = None):
+def school_days(
+    today: date,
+    school_free: dict[str, str] | None = None,
+    sick: set[str] | frozenset[str] = frozenset(),
+):
     """Picker days; remembered school-free weekdays carry their note."""
     school_free = school_free or {}
     days = []
@@ -137,13 +170,15 @@ def school_days(today: date, school_free: dict[str, str] | None = None):
         if entry["date"] in school_free and not entry["weekend"]:
             entry["school_free"] = True
             entry["note"] = school_free[entry["date"]]
+        elif entry["date"] in sick and not entry["weekend"]:
+            entry["sick"] = True
         days.append(entry)
     return days
 
 
 def open_day(day: dict) -> bool:
-    """A day a notice can be sent for: a weekday with school."""
-    return not day["weekend"] and not day.get("school_free")
+    """A day a notice can be sent for: a school weekday the child is not reported sick."""
+    return not day["weekend"] and not day.get("school_free") and not day.get("sick")
 
 
 def letter_entries(entries: list[str], *, footer: bool) -> list[str]:

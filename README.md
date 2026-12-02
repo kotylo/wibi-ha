@@ -64,9 +64,9 @@ actions:
 
 Replace `YOUR_TELEGRAM_CHAT_ID` with the chat ID accepted by your Telegram bot integration. If your Telegram action does not support a separate `title`, include the topic at the start of `message` instead.
 
-### Send an Arzttermin or late pickup notice
+### Send an Arzttermin, late pickup or sick notice
 
-Open **WiBi → Configure → School notices and translation** to edit eight variants. Each notice has wording for today or a future school day, with or without a known time. The defaults place `{header}` and `{footer}` around the body.
+Open **WiBi → Configure → School notices and translation** to edit the wording variants. Arzttermin and late pickup have wording for today or a future school day, with or without a known time. Krankmeldung, for a sick child who will not come to school, has no time and has wording for today, tomorrow, and a later school day. The defaults place `{header}` and `{footer}` around the body.
 
 Open **WiBi → Configure → School notice greetings and closings** to add one phrase per row. Morning is before 11:00, daytime is 11:00 through 16:59, and evening begins at 17:00 on Home Assistant's local clock. Any-time greetings also appear in standard notices. German translation prefers the time-matched list and uses the any-time list when it is empty. WiBi uses the built-in wording when no eligible list has entries.
 
@@ -79,6 +79,9 @@ End a closing with `{name}` to place the parent’s name on the next line. WiBi 
 | Arzttermin | Time unknown | {child_name} wird heute wegen eines Arzttermins später in die Schule kommen. Die genaue Ankunftszeit steht noch nicht fest. |
 | Late pickup | Known pickup | ich kann {child_name} heute erst um {pickup_time} Uhr abholen. |
 | Late pickup | Time unknown | ich werde {child_name} heute später als vereinbart abholen. Die genaue Abholzeit steht noch nicht fest. |
+| Krankmeldung | Today | {child_name} ist krank und kann heute leider nicht in die Schule kommen. |
+| Krankmeldung | Tomorrow | {child_name} ist krank und kann morgen leider nicht in die Schule kommen. |
+| Krankmeldung | Later day | {child_name} ist krank und kann am {day} leider nicht in die Schule kommen. |
 
 For translation, choose your writing language (or leave **Auto-detect**), the target language (defaults to **German**), and your script entity. WiBi passes `prompt` to the script and reads the result from **Script response field** (defaults to `data`). Use a dotted path such as `result.text` for a nested result. The card's composition prompt requests JSON with `kind`, `time`, `day` (ISO date), `template`, `header`, and `footer`. The script can return the object or its JSON text in the response field. The `template` uses `{header}` and `{footer}` for the localized greeting and closing, and puts the optional `{name}` signature on its own line after the closing. WiBi supplies a German greeting or closing when the corresponding field is empty. If the template has invalid placeholders, WiBi asks the script to correct them once.
 
@@ -90,7 +93,7 @@ type: custom:wibi-doctor-visit-card
 
 ![WiBi late pickup notice card](assets/late-pickup-example.png)
 
-Choose the child and class. A single child is selected automatically. The picker shows today and the following six calendar days. Swipe the day row left (or drag it with the mouse) to reveal later weeks, up to 30 days ahead. Weekend dates share a disabled 🌴 tile when adjacent. A new notice defaults to today on weekdays and Monday on weekends. Picking a future weekday uses a dated template, with `{day}` rendered as the local weekday and date. Leave the time blank, choose **Time unknown**, or pick a half-hour slot from **08:00** through **17:30**.
+Choose the child and class. A single child is selected automatically. The picker shows today and the following six calendar days. Swipe the day row left (or drag it with the mouse) to reveal later weeks, up to 30 days ahead. Weekend dates share a disabled 🌴 tile when adjacent. A new notice defaults to today on weekdays and Monday on weekends. Picking a future weekday uses a dated template, with `{day}` rendered as the local weekday and date. Krankmeldung says **morgen** when tomorrow is picked and hides the time field. Once a Krankmeldung is sent, that day shows a disabled 🤒 tile for the child and no further notice can be sent for the child on that day. Leave the time blank, choose **Time unknown**, or pick a half-hour slot from **08:00** through **17:30**.
 
 School-free days are shown as a disabled 🏖️ tile. They come from `wibi.set_school_free_days`, which the school-notice automation below calls when a notice says there is no school (for example "am 7.12. und 8.12. ist schulfrei"). You can also call it yourself: pass `dates` as a list of `YYYY-MM-DD` dates and an optional `note`, or `school_free: false` to forget them. Notices cannot be sent for those days. The days are stored in the WiBi config entry, and past days are dropped automatically.
 
@@ -100,7 +103,7 @@ You can leave out the placeholders when writing. Enter **Сьогодні заб
 
 The validated translation replaces the text under **Edit message** and updates the preview. Change the selected day or time to update the corresponding placeholders, or edit the German wording directly. When switching to or from **Time unknown**, adjust the time placeholder to match the selection before sending.
 
-Review the translated wording, time, and recipients, press **Send**, and confirm. Both notice types share a one-minute sending interval for the WiBi account.
+Review the translated wording, time, and recipients, press **Send**, and confirm. All notice types share a one-minute sending interval for the WiBi account.
 
 Automations can call the send action directly. With one active child, this example sends the configured wording to all active teachers in that child's class:
 
@@ -116,6 +119,14 @@ For a delayed pickup with an unknown time, use the dedicated action:
 action: wibi.send_late_pickup
 data:
   pickup_time: "unknown"
+```
+
+To report a sick child, pass the school day. Today and tomorrow use their own wording:
+
+```yaml
+action: wibi.send_sick_day
+data:
+  day: "{{ (now() + timedelta(days=1)).date().isoformat() }}"
 ```
 
 Both send actions accept a half-hour slot or `unknown`. Omitting the time also uses the unknown-time wording. An optional `day` in `YYYY-MM-DD` format selects a weekday in the current picker, from today through 30 days ahead.

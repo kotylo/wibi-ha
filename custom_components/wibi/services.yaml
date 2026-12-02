@@ -59,7 +59,7 @@ translate_doctor_visit:
       name: Selected notice type
       selector:
         select:
-          options: ["doctor_visit", "late_pickup"]
+          options: ["doctor_visit", "late_pickup", "sick_day"]
     time:
       name: Selected time
       description: For free-text composition, pass a half-hour slot from 08:00 through 17:30 or unknown.
@@ -121,6 +121,17 @@ send_late_pickup:
     pickup_time:
       name: Pickup time
       selector: *notice_time_selector
+    day: *notice_day
+    pupil_id: *notice_pupil_id
+    class_id: *notice_class_id
+    teacher_ids: *notice_teacher_ids
+    template: *notice_template
+    expected_message: *notice_expected_message
+
+send_sick_day:
+  name: Send Krankmeldung
+  description: Tell the selected child's current teachers that the child is sick and will not come to school. The wording says today or tomorrow, or names a later day.
+  fields:
     day: *notice_day
     pupil_id: *notice_pupil_id
     class_id: *notice_class_id

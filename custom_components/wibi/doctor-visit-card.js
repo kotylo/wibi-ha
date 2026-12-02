@@ -5,8 +5,9 @@ const { NoticeEditor } = await import(editorUrl);
 // Wait for HA's scoped-element registry before defining the card.
 await customElements.whenDefined("home-assistant");
 
-// Notices can be sent for weekdays with school, not weekends or remembered school-free days.
-const openDay = day => !day.weekend && !day.school_free;
+// Notices can be sent for weekdays with school, not weekends, remembered school-free days
+// or days the child is already reported sick.
+const openDay = day => !day.weekend && !day.school_free && !day.sick;
 
 class WibiDoctorVisitCard extends HTMLElement {
   static getStubConfig() { return {}; }
@@ -72,9 +73,10 @@ class WibiDoctorVisitCard extends HTMLElement {
           <label>Template<select id="kind">
             <option value="doctor_visit">Arzttermin</option>
             <option value="late_pickup">Late pickup</option>
+            <option value="sick_day">Krankmeldung</option>
           </select></label>
           <label>Child and class<select id="pupil"></select></label>
-          <label><span id="timeLabel">Arrival at school</span><select id="arrival"></select></label>
+          <label id="timeField"><span id="timeLabel">Arrival at school</span><select id="arrival"></select></label>
         </div>
         <div id="days" role="group" aria-label="School day"></div>
         <fieldset class="recipients"><legend>Send to</legend><div id="teachers"></div></fieldset>
@@ -353,6 +355,13 @@ class WibiDoctorVisitCard extends HTMLElement {
         button.textContent = "🏖️";
         button.title += " · Schulfrei" + (day.note ? "\n" + day.note : "");
         button.setAttribute("aria-label", "School-free · " + day.label);
+      } else if (day.sick) {
+        // A Krankmeldung was sent for this child; no further notice is sent that day.
+        button.disabled = true;
+        button.className = "sick";
+        button.textContent = "🤒";
+        button.title += " · Krankgemeldet";
+        button.setAttribute("aria-label", "Reported sick · " + day.label);
       } else {
         button.textContent = i === 0 ? "Today" : new Intl.DateTimeFormat(this._hass.locale?.language || "en",
           { weekday: "short", timeZone: "UTC" }).format(new Date(day.date + "T12:00:00Z"));
@@ -378,8 +387,10 @@ class WibiDoctorVisitCard extends HTMLElement {
     const kind = this.el.kind.value;
     const notice = this.notices[kind];
     const dated = this.day !== this.days[0].date;
-    const timed = Boolean(this.el.arrival.value && this.el.arrival.value !== "unknown");
-    const timing = (dated ? "date_" : "") + (timed ? "timed" : "unknown");
+    // Untimed notices such as Krankmeldung have their own wording for tomorrow.
+    const tomorrow = this.day === this.days[1]?.date && notice.tomorrow_unknown !== undefined;
+    const timed = Boolean(notice.time_field && this.el.arrival.value && this.el.arrival.value !== "unknown");
+    const timing = (tomorrow ? "tomorrow_" : dated ? "date_" : "") + (timed ? "timed" : "unknown");
     const translatedKey = "translated/" + kind;
     if (translated !== undefined) this.store(translatedKey, translated);
     this.draftKey = this.store(translatedKey)?.trim() ? translatedKey : "draft/" + kind + "/" + timing;
@@ -389,10 +400,11 @@ class WibiDoctorVisitCard extends HTMLElement {
     const saved = this.store(this.draftKey);
     const draft = saved?.trim() ? saved : notice[timing];
     if (draft !== this.editor.value) this.editor.render(draft);
-    this.required = ["child_name", ...(dated ? ["day"] : []), ...(timed ? [notice.time_field] : [])];
+    this.required = ["child_name", ...(dated && !tomorrow ? ["day"] : []), ...(timed ? [notice.time_field] : [])];
     this.editor.setFields([...new Set([...this.required, "day", "name", "header", "footer"])]);
     this.el.topic.textContent = notice.topic;
     this.el.timeLabel.textContent = kind === "late_pickup" ? "Pickup time" : "Arrival at school";
+    this.el.timeField.hidden = !notice.time_field;
     this.el.status.textContent = "";
     this.update();
   }
@@ -411,7 +423,8 @@ class WibiDoctorVisitCard extends HTMLElement {
     if (draft.includes("{name}") || !this.parentName) footer = footer.replace("{name}", "").trimEnd();
     this.reviewed = draft.replace("{header}", () => this.letter?.header ?? "").replace("{footer}", () => footer);
     const fields = {child_name: this.selected?.first_name, name: this.parentName,
-      day: this.days?.find(d => d.date === this.day)?.label, [notice?.time_field]: this.el.arrival.value};
+      day: this.days?.find(d => d.date === this.day)?.label};
+    if (notice?.time_field) fields[notice.time_field] = this.el.arrival.value;
     this.el.body.textContent = this.reviewed.replace(/\{(\w+)\}/g, (token, key) => fields[key] || token);
     this.el.form.disabled = Boolean(this.busy || this.sent || !notice);
     // Rewriting the attribute on every keystroke could interrupt an IME composition.
@@ -442,11 +455,15 @@ class WibiDoctorVisitCard extends HTMLElement {
     const source = this.editor.value;
     await this.run("Translating…", async () => {
       const result = await this.call("translate_doctor_visit", {
-        template: source, kind: this.el.kind.value, time: this.el.arrival.value || "unknown", day: this.day,
+        template: source, kind: this.el.kind.value, day: this.day,
+        time: (this.notices[this.el.kind.value].time_field && this.el.arrival.value) || "unknown",
       });
       const day = result.day ?? this.day;
       if (this.days.find(d => d.date === day)?.school_free) {
         throw new Error("There is no school on the suggested day. Choose another day.");
+      }
+      if (this.days.find(d => d.date === day)?.sick) {
+        throw new Error("The child is already reported sick on the suggested day. Choose another day.");
       }
       if (!this.days.some(d => d.date === day && openDay(d))) {
         throw new Error("The suggested day is outside the current picker. Reload the roster.");
@@ -467,9 +484,10 @@ class WibiDoctorVisitCard extends HTMLElement {
     if (!window.confirm(`Send “${this.el.topic.textContent}” to ${names.join(", ")}?\n\n${this.el.body.textContent}`)) return;
     await this.run("Sending…", async () => {
       const kind = this.el.kind.value;
+      const timeField = this.notices[kind].time_field;
       const result = await this.call("send_" + kind, {
         pupil_id: this.selected.id, class_id: this.selected.class_id,
-        [this.notices[kind].time_field]: this.el.arrival.value || "unknown", teacher_ids: this.teacherIds,
+        ...(timeField ? {[timeField]: this.el.arrival.value || "unknown"} : {}), teacher_ids: this.teacherIds,
         day: this.day, template: this.reviewed, expected_message: this.el.body.textContent,
       });
       this.sent = true;
@@ -487,5 +505,5 @@ if (!customElements.get("wibi-doctor-visit-card")) {
 window.customCards = window.customCards || [];
 if (!window.customCards.some((card) => card.type === "wibi-doctor-visit-card")) {
   window.customCards.push({ type: "wibi-doctor-visit-card", name: "WiBi Arzttermin & late pickup",
-    description: "Send an arrival or pickup notice to your child’s class teachers." });
+    description: "Send an arrival, pickup or sick notice to your child’s class teachers." });
 }

@@ -27,7 +27,9 @@ def compose_instructions(kind, time, day, today, weekdays, signed, default_parts
         f"Today: {today}. Selected school day: {day}.\n"
         "Compose a polite notice from the parent's draft, even if it has no placeholders. "
         "Use late_pickup when the parent says they will collect the child, even if the child is implicit. "
-        "Use doctor_visit for an appointment or late school arrival. Use the selected kind when ambiguous. "
+        "Use doctor_visit for an appointment or late school arrival. "
+        "Use sick_day when the child is ill and will not come to school; sick_day always has time unknown. "
+        "Use the selected kind when ambiguous. "
         "Preserve the draft's meaning. Use the selected template as picker context. "
         "Mention a doctor or a reason for the delay only if the parent gives one.\n"
         "A stated pickup or school arrival time overrides the dropdown. Use the school arrival time, "
@@ -91,6 +93,7 @@ def composed_notice(value, selected_day, today, weekdays, signed, default_parts)
         not isinstance(kind, str)
         or kind not in NOTICES
         or time not in (*TIME_SLOTS, "unknown")
+        or (time != "unknown" and not NOTICES[kind].time_field)
     ):
         raise ValueError("The translation returned an unsupported notice type or time.")
     # Older script responses omit day and refer to the selected date.

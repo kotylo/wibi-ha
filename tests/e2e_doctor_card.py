@@ -24,7 +24,8 @@ const days = Array.from({length: 31}, (_, i) => {
   const date = day.toISOString().slice(0, 10);
   return {date, label: weekdays[day.getUTCDay()] + ", " + date.slice(8) + "." + date.slice(5, 7) + ".",
     weekend: [0, 6].includes(day.getUTCDay()),
-    ...(date === "2030-05-28" ? {school_free: true, note: "Reminder: schulfrei"} : {})};
+    ...(date === "2030-05-28" ? {school_free: true, note: "Reminder: schulfrei"} : {}),
+    ...(date === "2030-05-29" ? {sick: true} : {})};
 });
 function notice(topic, time_field) {
   const body = "{header}\\n\\n{child_name}";
@@ -42,7 +43,10 @@ async function callWS({service, service_data: data}) {
       ] : [], translation_available: true, target_language: "German",
       time_slots: Array.from({length: 20}, (_, i) =>
         String(8 + (i >> 1)).padStart(2, "0") + (i % 2 ? ":30" : ":00")),
-      notices: {doctor_visit: notice("Arzttermin", "arrival_time"), late_pickup: notice("Pickup", "pickup_time")}}};
+      notices: {doctor_visit: notice("Arzttermin", "arrival_time"), late_pickup: notice("Pickup", "pickup_time"),
+        sick_day: {topic: "Krankmeldung", time_field: null, unknown: "{header}\\n\\n{child_name} sick today.\\n\\n{footer}",
+          tomorrow_unknown: "{header}\\n\\n{child_name} sick tomorrow.\\n\\n{footer}",
+          date_unknown: "{header}\\n\\n{child_name} sick on {day}.\\n\\n{footer}"}}}};
   }
   if (service === "set_notice_parent_name") return {response: {name: names[viewer] = data.name}};
   if (service === "translate_doctor_visit") {
@@ -54,7 +58,7 @@ async function callWS({service, service_data: data}) {
       data.template.includes("6 червня") ? "2030-06-06" : data.day;
     return {response: {kind: data.kind, time: data.time, day, template: "Guten Morgen,\\n\\nwegen eines Arzttermins kommt {child_name} am {day} um {arrival_time} Uhr.\\n\\nViele Grüße\\n{name}"}};
   }
-  if (!["send_doctor_visit", "send_late_pickup"].includes(service)) throw Error("Unexpected action");
+  if (!["send_doctor_visit", "send_late_pickup", "send_sick_day"].includes(service)) throw Error("Unexpected action");
   sent.push({service, ...data});
   cooldown = 60;
   return {response: {teacher_ids: data.teacher_ids}};
@@ -162,6 +166,17 @@ class DoctorCardTests(unittest.TestCase):
             expect(free).to_be_disabled()
             expect(free).to_have_attribute("aria-label", "School-free · Dienstag, 28.05.")
             expect(free).to_have_attribute("title", "Dienstag, 28.05. · Schulfrei\nReminder: schulfrei")
+            browser.close()
+
+    def test_sick_day_is_marked_and_not_selectable(self):
+        with sync_playwright() as playwright:
+            browser, page = open_card(playwright)
+            page.get_by_label("Child and class").select_option("1")
+            sick = page.locator("#days button.sick")
+            expect(sick).to_have_count(1)
+            expect(sick).to_have_text("🤒29.05")
+            expect(sick).to_be_disabled()
+            expect(sick).to_have_attribute("aria-label", "Reported sick · Mittwoch, 29.05.")
             browser.close()
 
     def test_translate_reads_text_still_being_composed(self):
@@ -379,6 +394,31 @@ class DoctorCardTests(unittest.TestCase):
             self.assertTrue(
                 page.evaluate("document.documentElement.scrollWidth <= innerWidth")
             )
+            browser.close()
+
+    def test_sick_notice_says_today_or_tomorrow(self):
+        with sync_playwright() as playwright:
+            browser, page = open_card(playwright)
+            preview = page.locator("#body")
+            page.get_by_label("Child and class").select_option("1")
+            page.get_by_label("Template").select_option("sick_day")
+            expect(page.locator("#topic")).to_have_text("Krankmeldung")
+            expect(page.get_by_label("Arrival at school")).to_be_hidden()
+            expect(preview).to_contain_text("Riley sick today.")
+            page.get_by_role("button", name="Fri", exact=False).first.click()
+            expect(preview).to_contain_text("Riley sick tomorrow.")
+            page.get_by_role("button", name="Mon", exact=False).first.click()
+            expect(preview).to_contain_text("Riley sick on Montag, 20.05..")
+            page.get_by_role("button", name="Fri", exact=False).first.click()
+            page.once("dialog", lambda dialog: dialog.accept())
+            page.get_by_role("button", name="Send", exact=True).click()
+            expect(page.get_by_role("status")).to_contain_text("Sent to 2")
+            result = page.evaluate("sent[0]")
+            self.assertEqual(result["service"], "send_sick_day")
+            self.assertEqual(result["day"], "2030-05-17")
+            self.assertIn("sick tomorrow", result["template"])
+            self.assertNotIn("null", result)
+            self.assertNotIn("arrival_time", result)
             browser.close()
 
 
