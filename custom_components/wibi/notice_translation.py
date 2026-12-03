@@ -73,8 +73,15 @@ def compose_instructions(kind, time, day, today, weekdays, signed, default_parts
     )
 
 
-def composed_notice(value, selected_day, today, weekdays, signed, default_parts):
-    """Only advertise dropdown choices and wording that the send service accepts."""
+def composed_notice(
+    value, selected_day, today, weekdays, signed, default_parts, known_parts=None
+):
+    """Only advertise dropdown choices and wording that the send service accepts.
+
+    A greeting or closing the app supplied, or one of the configured phrases, goes back
+    into the template as {header} or {footer} so the card fills and re-rolls it.
+    """
+    known_parts = known_parts or {}
     if isinstance(value, str):
         text = value.strip()
         fence = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", text, re.I | re.S)
@@ -113,6 +120,7 @@ def composed_notice(value, selected_day, today, weekdays, signed, default_parts)
         allow_day=True,
     )
     signature_in_footer = False
+    keep = {}
     for key in ("header", "footer"):
         token = "{" + key + "}"
         part = value.get(key)
@@ -125,6 +133,8 @@ def composed_notice(value, selected_day, today, weekdays, signed, default_parts)
             part = part.removesuffix("{name}").rstrip()
         if not part or re.search(r"[{}]", part):
             raise ValueError(f"The translation is missing a valid {key}.")
+        if automatic or part in known_parts.get(key, ()):
+            keep[key] = part
         if token in template:
             template = template.replace(token, part)
         elif not _has_letter_part(template, key, part):
@@ -142,6 +152,13 @@ def composed_notice(value, selected_day, today, weekdays, signed, default_parts)
                 )
     if signature_in_footer and "{name}" not in template:
         template += "\n{name}"
+    if "header" in keep and template.startswith(keep["header"] + "\n"):
+        template = "{header}" + template.removeprefix(keep["header"])
+    body, separator, closing = template.rpartition("\n\n")
+    if "footer" in keep and separator and (
+        closing == keep["footer"] or closing.startswith(keep["footer"] + "\n")
+    ):
+        template = body + separator + "{footer}" + closing.removeprefix(keep["footer"])
     if "{name}" in template and not signed:
         raise ValueError("The translation included an unavailable parent signature.")
     return {"kind": kind, "time": time, "day": day, "template": template}

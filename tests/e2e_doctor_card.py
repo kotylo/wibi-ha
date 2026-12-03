@@ -38,7 +38,8 @@ async function callWS({service, service_data: data}) {
   if (service === "get_doctor_visit") {
     const pupil = pupils.find(p => p.id === data.pupil_id);
     return {response: {pupils, pupil, days, parent_name: names[viewer] || "", cooldown_seconds: cooldown,
-      letter: {header: "Hallo,", footer: "Vielen Dank!"}, teachers: pupil ? [
+      letter: {header: "Hallo,", footer: "Vielen Dank!"},
+      letter_choices: {headers: ["Hallo,", "Guten Abend,"], footers: ["Vielen Dank!", "Viele Grüße"]}, teachers: pupil ? [
         {id: "t1", name: "Teacher A"}, {id: "t2", name: "Teacher B"}
       ] : [], translation_available: true, target_language: "German",
       time_slots: Array.from({length: 20}, (_, i) =>
@@ -419,6 +420,104 @@ class DoctorCardTests(unittest.TestCase):
             self.assertIn("sick tomorrow", result["template"])
             self.assertNotIn("null", result)
             self.assertNotIn("arrival_time", result)
+            browser.close()
+
+    def test_reset_restores_template_and_rerolls_letter(self):
+        with sync_playwright() as playwright:
+            browser, page = open_card(playwright)
+            preview = page.locator("#body")
+            page.get_by_label("Child and class").select_option("1")
+            page.get_by_label("Template").select_option("sick_day")
+            page.get_by_text("Edit message", exact=True).click()
+            draft = page.get_by_role("textbox", name="Message wording")
+            draft.fill("{child_name} bleibt zu Hause.")
+            expect(preview).to_have_text("Riley bleibt zu Hause.")
+            page.get_by_role("button", name="Reset wording").click()
+            expect(preview).to_have_text("Guten Abend,\n\nRiley sick today.\n\nViele Grüße")
+            page.get_by_role("button", name="Fri", exact=False).first.click()
+            expect(preview).to_contain_text("Riley sick tomorrow.")
+            # The greeting and closing stay picked until the next reset.
+            expect(preview).to_contain_text("Guten Abend,")
+            browser.close()
+
+    def test_deleting_a_selection_removes_edge_placeholders(self):
+        with sync_playwright() as playwright:
+            browser, page = open_card(playwright)
+            page.get_by_label("Child and class").select_option("1")
+            page.get_by_text("Edit message", exact=True).click()
+            draft = page.get_by_role("textbox", name="Message wording")
+            draft.click()
+            # Select the editable text only, stopping short of {header} and {footer}.
+            draft.evaluate("""input => {
+              const texts = [...input.childNodes].filter(n => n.nodeType === Node.TEXT_NODE && n.length);
+              const range = document.createRange();
+              range.setStart(texts[0], 0);
+              range.setEnd(texts.at(-1), texts.at(-1).length);
+              const selection = input.getRootNode().getSelection?.() ?? getSelection();
+              selection.removeAllRanges();
+              selection.addRange(range);
+            }""")
+            page.keyboard.press("Backspace")
+            expect(draft).to_have_text("")
+            expect(draft.locator(".chip")).to_have_count(0)
+            page.keyboard.type("Hi {child_name}")
+            expect(page.locator("#body")).to_have_text("Hi Riley")
+            browser.close()
+
+    def test_selection_covers_whole_placeholders(self):
+        with sync_playwright() as playwright:
+            browser, page = open_card(playwright)
+            page.get_by_label("Child and class").select_option("1")
+            page.get_by_text("Edit message", exact=True).click()
+            draft = page.get_by_role("textbox", name="Message wording")
+            draft.fill("Heute {child_name} kommt {day} nicht.")
+            chip = draft.locator(".chip").first.bounding_box()
+            y = chip["y"] + chip["height"] / 2
+            # A drag that ends halfway into a placeholder takes all of it.
+            page.mouse.move(chip["x"] - 25, y)
+            page.mouse.down()
+            page.mouse.move(chip["x"] + 30, y, steps=15)
+            page.mouse.up()
+            page.keyboard.press("Delete")
+            expect(draft).to_have_text("He kommt {day} nicht.")
+            # A click on a placeholder selects it, ready to be typed over.
+            day = draft.locator(".chip", has_text="{day}").bounding_box()
+            page.mouse.click(day["x"] + 15, day["y"] + day["height"] / 2)
+            page.keyboard.type("morgen")
+            expect(draft).to_have_text("He kommt morgen nicht.")
+            browser.close()
+
+    def test_keyboard_removes_adjacent_placeholders(self):
+        with sync_playwright() as playwright:
+            browser, page = open_card(playwright)
+            page.get_by_label("Child and class").select_option("1")
+            page.get_by_text("Edit message", exact=True).click()
+            draft = page.get_by_role("textbox", name="Message wording")
+            draft.fill("Heute{child_name}kommt{day}.")
+            draft.click()
+            place = """(input, [index, after]) => {
+              const chip = input.querySelectorAll(".chip")[index];
+              const range = document.createRange();
+              if (after) range.setStartAfter(chip); else range.setStartBefore(chip);
+              range.collapse(true);
+              const selection = input.getRootNode().getSelection?.() ?? getSelection();
+              selection.removeAllRanges();
+              selection.addRange(range);
+            }"""
+            draft.evaluate(place, [0, True])
+            page.keyboard.press("Backspace")
+            expect(draft).to_have_text("Heutekommt{day}.")
+            draft.evaluate(place, [0, False])
+            page.keyboard.press("Delete")
+            expect(draft).to_have_text("Heutekommt.")
+            page.keyboard.type("!")
+            expect(draft).to_have_text("Heutekommt!.")
+            # Mobile keyboards only send the input event; the editor must do the removal itself.
+            draft.fill("Heute {child_name}")
+            draft.evaluate(place, [0, True])
+            draft.evaluate("""input => input.dispatchEvent(new InputEvent("beforeinput",
+              {inputType: "deleteContentBackward", bubbles: true, cancelable: true}))""")
+            expect(draft).to_have_text("Heute ")
             browser.close()
 
 

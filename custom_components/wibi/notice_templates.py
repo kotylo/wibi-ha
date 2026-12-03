@@ -195,8 +195,8 @@ def letter_entries(entries: list[str], *, footer: bool) -> list[str]:
     return list(dict.fromkeys(clean))
 
 
-def letter_parts(options, hour: int, signed: bool, *, prefer_timed=False):
-    """Choose configured wording for the local time and available signature."""
+def letter_choices(options, hour: int, signed: bool, *, prefer_timed=False):
+    """All configured greetings and closings for the local time and available signature."""
     slot = (
         "header_morning"
         if hour < 11
@@ -209,12 +209,40 @@ def letter_parts(options, hour: int, signed: bool, *, prefer_timed=False):
     footers = options["footers"] or LETTER_DEFAULTS["footers"]
     if not signed:
         footers = [text for text in footers if not text.endswith("{name}")] or footers
-    footer = random.choice(footers)
-    if footer.endswith("{name}"):
-        footer = footer.removesuffix("{name}").rstrip()
-        if signed:
-            footer += "\n{name}"
-    return {"header": random.choice(headers or LETTER_DEFAULTS[slot]), "footer": footer}
+    closings = []
+    for footer in footers:
+        if footer.endswith("{name}"):
+            footer = footer.removesuffix("{name}").rstrip()
+            if signed:
+                footer += "\n{name}"
+        closings.append(footer)
+    return {
+        "headers": list(headers or LETTER_DEFAULTS[slot]),
+        "footers": list(dict.fromkeys(closings)),
+    }
+
+
+def known_letter_parts(options):
+    """Every configured or built-in greeting and closing, without the signature."""
+    headers = [
+        text
+        for key in ("header_morning", "header_day", "header_evening", "header_other")
+        for text in (*options[key], *LETTER_DEFAULTS[key])
+    ]
+    footers = [
+        text.removesuffix("{name}").rstrip()
+        for text in (*options["footers"], *LETTER_DEFAULTS["footers"])
+    ]
+    return {"header": set(headers), "footer": set(footers)}
+
+
+def letter_parts(options, hour: int, signed: bool, *, prefer_timed=False):
+    """Choose configured wording for the local time and available signature."""
+    choices = letter_choices(options, hour, signed, prefer_timed=prefer_timed)
+    return {
+        "header": random.choice(choices["headers"]),
+        "footer": random.choice(choices["footers"]),
+    }
 
 
 class NoticePlaceholderError(ValueError):

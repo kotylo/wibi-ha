@@ -26,6 +26,8 @@ from .notice_templates import (
     TIME_SLOTS,
     Notice,
     NoticePlaceholderError,
+    known_letter_parts,
+    letter_choices,
     letter_parts,
     notice_options,
     open_day,
@@ -126,6 +128,8 @@ def async_register_doctor_services(hass, entry):
             "next_day_at": midnight.timestamp(),
             "parent_name": signature,
             "letter": letter_parts(options, now.hour, bool(signature)),
+            # The card re-rolls the greeting and closing locally when the wording is reset.
+            "letter_choices": letter_choices(options, now.hour, bool(signature)),
             "cooldown_seconds": wait_seconds(),
             "pupils": choices,
             "pupil": selected,
@@ -165,6 +169,8 @@ def async_register_doctor_services(hass, entry):
                 in ("german", "deutsch")
                 else {}
             )
+            # German greetings and closings the app knows stay placeholders in the result.
+            known = known_letter_parts(options) if default_parts else {}
             today = now.date().isoformat()
             weekdays = {
                 d["date"]: d["label"]
@@ -234,7 +240,7 @@ def async_register_doctor_services(hass, entry):
         if kind:
             try:
                 return composed_notice(
-                    value, day, today, weekdays, signed, default_parts
+                    value, day, today, weekdays, signed, default_parts, known
                 )
             except NoticePlaceholderError as err:
                 corrected = await translate_prompt(
@@ -244,7 +250,7 @@ def async_register_doctor_services(hass, entry):
                     "and fix the template so it matches those choices."
                 )
                 return composed_notice(
-                    corrected, day, today, weekdays, signed, default_parts
+                    corrected, day, today, weekdays, signed, default_parts, known
                 )
         return {
             "template": translation_text(value, options["response_path"], draft, signed)

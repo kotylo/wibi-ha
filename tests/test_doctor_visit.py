@@ -490,12 +490,8 @@ class DoctorVisitTests(DoctorVisitFixture, unittest.IsolatedAsyncioTestCase):
             )
             self.assertEqual(result["kind"], "late_pickup")
             self.assertEqual(result["time"], "16:30")
-            self.assertEqual(
-                result["template"],
-                suggested["template"]
-                .replace("{header}", "Guten Morgen,")
-                .replace("{footer}", "Vielen Dank!"),
-            )
+            # Built-in greetings and closings stay placeholders for the card to fill.
+            self.assertEqual(result["template"], suggested["template"])
         prompt = self.registry.async_call.await_args.args[2]["prompt"]
         for fragment in (
             draft,
@@ -594,7 +590,7 @@ class DoctorVisitTests(DoctorVisitFixture, unittest.IsolatedAsyncioTestCase):
         self.assertIn("Repeated {pickup_time}.", retry)
         self.assertIn(source, retry)
         self.assertEqual(result["day"], "2030-05-21")
-        self.assertTrue(result["template"].startswith("Guten Morgen,"))
+        self.assertTrue(result["template"].startswith("{header}\n"))
 
         self.registry.async_call.reset_mock()
         self.registry.async_call.side_effect = [bad_response, bad_response]
@@ -605,12 +601,13 @@ class DoctorVisitTests(DoctorVisitFixture, unittest.IsolatedAsyncioTestCase):
     async def test_free_text_translation_accepts_signed_and_rendered_closings(self):
         self.entry.data["parent_names"] = {"one": "Morgan"}
         body = "ich hole {child_name} um {pickup_time} Uhr ab."
-        expected = f"Hallo,\n\n{body}\n\nViele Grüße\n{{name}}"
+        rendered = f"Hallo,\n\n{body}\n\nViele Grüße\n{{name}}"
+        expected = f"{{header}}\n\n{body}\n\n{{footer}}\n{{name}}"
         for template, footer in (
             (f"{{header}}\n\n{body}\n\n{{footer}}", "Viele Grüße\n{name}"),
             (f"{{header}}\n\n{body}\n\n{{footer}}\n{{name}}", "Viele Grüße\n{name}"),
-            (expected, "Viele Grüße"),
-            (expected.replace("\n{name}", "\n\n{name}"), "Viele Grüße"),
+            (rendered, "Viele Grüße"),
+            (rendered.replace("\n{name}", "\n\n{name}"), "Viele Grüße"),
         ):
             with self.subTest(template=template, footer=footer):
                 self.registry.async_call.return_value = {
@@ -657,11 +654,9 @@ class DoctorVisitTests(DoctorVisitFixture, unittest.IsolatedAsyncioTestCase):
                 result = await self.call(
                     "translate", template="Pickup tomorrow at 15", kind="doctor_visit"
                 )
-                expected = [
-                    f"Guten Morgen,\n\n{body}\n\n{footer.removesuffix('{name}').rstrip()}\n{{name}}"
-                    for footer in templates.LETTER_DEFAULTS["footers"]
-                ]
-                self.assertIn(result["template"], expected)
+                self.assertEqual(
+                    result["template"], f"{{header}}\n\n{body}\n\n{{footer}}\n{{name}}"
+                )
 
     def test_saved_templates_keep_custom_wording(self):
         custom = "Hallo,\n\n{child_name} kommt später."
@@ -774,6 +769,13 @@ class ConfiguredLetterActionTests(DoctorVisitFixture, unittest.IsolatedAsyncioTe
         self.entry.data["parent_names"] = {"one": "Morgan"}
         context = await self.call("get")
         self.assertEqual(context["letter"]["footer"], "Herzliche Grüße\n{name}")
+        self.assertEqual(
+            context["letter_choices"],
+            {
+                "headers": ["Guten Morgen, liebes Team!"],
+                "footers": ["Herzliche Grüße\n{name}"],
+            },
+        )
         await self.call("send", service_kind="late_pickup", pickup_time="15:00")
         body = self.client.async_send_parent_message.await_args.kwargs["body"]
         self.assertTrue(body.startswith("Guten Morgen, liebes Team!\n"))
@@ -789,7 +791,10 @@ class ConfiguredLetterActionTests(DoctorVisitFixture, unittest.IsolatedAsyncioTe
             "template": "{header}\n\nich hole {child_name} um {pickup_time} Uhr ab.\n\n{footer}\n{name}",
         }
         for parts, expected_header, expected_footer in (
-            ({}, "Guten Morgen, liebes Team!", "Herzliche Grüße"),
+            # Supplied and configured wording stays a placeholder the card fills.
+            ({}, "{header}", "{footer}"),
+            ({"header": "Guten Morgen, liebes Team!"}, "{header}", "{footer}"),
+            # Wording the parent wrote stays literal.
             (
                 {"header": "Liebes Lehrteam,", "footer": "Danke für Ihre Hilfe!"},
                 "Liebes Lehrteam,",

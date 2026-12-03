@@ -32,6 +32,9 @@ class WibiDoctorVisitCard extends HTMLElement {
           border: 1px solid var(--divider-color); border-radius: 6px; padding: 8px; margin-top: 6px }
         #draft { min-height: 7em; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.8 }
         #draft::after { content: "\\200b" }
+        .editor { position: relative }
+        .editor #draft { padding-right: 40px }
+        #reset { position: absolute; top: 4px; right: 4px; padding: 2px 8px; border: none; font-size: 1.2em; line-height: 1.4 }
         .chip, #badges button { display: inline-flex; align-items: center; border-radius: 12px;
           padding: 0 7px; background: var(--secondary-background-color); color: var(--primary-text-color); font-size: .9em }
         .chip button { padding: 0 1px 0 5px; border: none; line-height: inherit }
@@ -81,7 +84,11 @@ class WibiDoctorVisitCard extends HTMLElement {
         <div id="days" role="group" aria-label="School day"></div>
         <fieldset class="recipients"><legend>Send to</legend><div id="teachers"></div></fieldset>
         <details><summary>Edit message</summary>
-          <div id="draft" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Message wording"></div>
+          <div class="editor">
+            <div id="draft" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Message wording"></div>
+            <button id="reset" type="button" title="Reset to the template wording with a new greeting and closing"
+              aria-label="Reset wording">↻</button>
+          </div>
           <div id="badges" role="group" aria-label="Insert placeholder"></div>
           <div class="signature"><label>Parent name<input id="parentName" maxlength="100" autocomplete="off"></label>
           <button id="saveName">Save name</button></div>
@@ -124,6 +131,7 @@ class WibiDoctorVisitCard extends HTMLElement {
     });
     this.el.teachers.onchange = () => this.update();
     this.el.translate.onclick = () => this.translate();
+    this.el.reset.onclick = () => this.reset();
     this.el.send.onclick = () => this.send();
     this.el.reload.onclick = () => this.load();
     this.dragDays();
@@ -226,6 +234,7 @@ class WibiDoctorVisitCard extends HTMLElement {
       this.el.translate.title = this.canTranslate ? "" : "Select a translation script in WiBi settings.";
       this.notices = data.notices;
       this.letter = data.letter;
+      this.letterChoices = data.letter_choices;
       this.parentName = this.el.parentName.value = data.parent_name;
       this.setCooldown(data.cooldown_seconds);
       const restore = this.restoreSelection;
@@ -407,6 +416,26 @@ class WibiDoctorVisitCard extends HTMLElement {
     this.el.timeField.hidden = !notice.time_field;
     this.el.status.textContent = "";
     this.update();
+  }
+
+  /** Drop edited and translated wording for this notice and pick a new greeting and closing. */
+  reset() {
+    const kind = this.el.kind.value;
+    this.store("translated/" + kind, "");
+    for (const timing of ["unknown", "timed", "date_unknown", "date_timed", "tomorrow_unknown"]) {
+      this.store("draft/" + kind + "/" + timing, "");
+    }
+    const other = (list, current) => {
+      const fresh = (list ?? []).filter(text => text !== current);
+      return fresh.length ? fresh[Math.floor(Math.random() * fresh.length)] : current;
+    };
+    if (this.letter) {
+      this.letter = {
+        header: other(this.letterChoices?.headers, this.letter.header),
+        footer: other(this.letterChoices?.footers, this.letter.footer),
+      };
+    }
+    this.showVariant();
   }
 
   update() {
