@@ -17,6 +17,8 @@ class Notice:
     tomorrow: bool = False
     # Once sent, the child is home that day and no further notice is sent for it.
     blocks_day: bool = False
+    # There is no "time unknown" wording; the notice is only sent with a time.
+    time_required: bool = False
 
     def option(self, timed: bool, dated: bool, tomorrow=False) -> str:
         return (
@@ -29,6 +31,8 @@ class Notice:
     def variants(self):
         """Card variant keys mapped to (option, time field, needs {day})."""
         timings = (True, False) if self.time_field else (False,)
+        if self.time_required:
+            timings = (True,)
         days = [("", False, False), ("date_", True, False)]
         if self.tomorrow:
             days.append(("tomorrow_", False, True))
@@ -46,6 +50,9 @@ class Notice:
 NOTICES = {
     "doctor_visit": Notice("Arzttermin", "arrival_time", "doctor"),
     "late_pickup": Notice("Verspätete Abholung", "pickup_time", "pickup"),
+    "early_pickup": Notice(
+        "Frühere Abholung", "pickup_time", "early_pickup", time_required=True
+    ),
     "sick_day": Notice("Krankmeldung", None, "sick", tomorrow=True, blocks_day=True),
 }
 TIME_SLOTS = tuple(
@@ -98,6 +105,12 @@ DEFAULT_OPTIONS = {
     ),
     "pickup_date_unknown_template": _letter(
         "ich werde {child_name} am {day} später als vereinbart abholen. Die genaue Abholzeit steht noch nicht fest."
+    ),
+    "early_pickup_template": _letter(
+        "ich möchte {child_name} heute bereits um {pickup_time} Uhr abholen."
+    ),
+    "early_pickup_date_template": _letter(
+        "ich möchte {child_name} am {day} bereits um {pickup_time} Uhr abholen."
     ),
     "sick_template": _letter(
         "{child_name} ist krank und kann heute leider nicht in die Schule kommen."

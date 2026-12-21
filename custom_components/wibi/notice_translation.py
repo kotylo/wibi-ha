@@ -26,7 +26,9 @@ def compose_instructions(kind, time, day, today, weekdays, signed, default_parts
         f"\nCurrent template: {kind} ({notice.topic}). Selected time: {time}. "
         f"Today: {today}. Selected school day: {day}.\n"
         "Compose a polite notice from the parent's draft, even if it has no placeholders. "
-        "Use late_pickup when the parent says they will collect the child, even if the child is implicit. "
+        "Use early_pickup when the parent will collect the child earlier or sooner than usual or planned. "
+        "Use late_pickup for any other pickup, even if the child is implicit, but keep a selected early_pickup "
+        "unless the draft says the pickup is later than planned. "
         "Use doctor_visit for an appointment or late school arrival. "
         "Use sick_day when the child is ill and will not come to school; sick_day always has time unknown. "
         "Use the selected kind when ambiguous. "
@@ -39,6 +41,8 @@ def compose_instructions(kind, time, day, today, weekdays, signed, default_parts
         'time "10:00" and wording "gegen {arrival_time} Uhr". Omit the range endpoints from the wording. '
         "Use unknown for an explicitly unknown time without an estimate. If no time is stated, use the selected "
         "time for the same kind or unknown for a changed kind. "
+        "early_pickup always needs a known time: if neither the draft nor the selected time gives one, "
+        'return {"error":"a short request to add the pickup time"}. '
         f"Allowed times: unknown, {', '.join(TIME_SLOTS)}. Never round an exact time.\n"
         f"Selectable school dates (ISO date to weekday): {json.dumps(weekdays, ensure_ascii=False)}.\n"
         "A date stated in the draft overrides the selected day. Resolve dates, weekdays and relative "
@@ -103,6 +107,10 @@ def composed_notice(
         or (time != "unknown" and not NOTICES[kind].time_field)
     ):
         raise ValueError("The translation returned an unsupported notice type or time.")
+    if time == "unknown" and NOTICES[kind].time_required:
+        raise ValueError(
+            "An early pickup needs a time. Add the pickup time and translate again."
+        )
     # Older script responses omit day and refer to the selected date.
     day = value.get("day", selected_day)
     if not isinstance(day, str) or day not in weekdays:

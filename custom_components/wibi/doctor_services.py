@@ -140,6 +140,7 @@ def async_register_doctor_services(hass, entry):
                 kind: {
                     "topic": notice.topic,
                     "time_field": notice.time_field,
+                    "time_required": notice.time_required,
                     **{
                         variant: options[option]
                         for variant, (option, _, _) in notice.variants().items()
@@ -258,6 +259,9 @@ def async_register_doctor_services(hass, entry):
 
     async def send(notice: Notice, call):
         data = call.data
+        time = data.get(notice.time_field) or "unknown"
+        if notice.time_required and time == "unknown":
+            raise ValueError("Choose a time. This notice cannot be sent without one.")
         pupil = select_pupil(await pupils(), data.get("pupil_id"), data.get("class_id"))
         now = dt_util.now()
         day = ""
@@ -280,7 +284,6 @@ def async_register_doctor_services(hass, entry):
             day = selected["label"]
             dated = selected["date"] != days[0]["date"]
             tomorrow = notice.tomorrow and selected["date"] == days[1]["date"]
-        time = data.get(notice.time_field) or "unknown"
         option = notice.option(time != "unknown", dated, tomorrow)
         template = data.get("template", options[option])
         parent = await parent_name(call)
@@ -388,16 +391,19 @@ def async_register_doctor_services(hass, entry):
         SupportsResponse.OPTIONAL,
     )
     for kind, notice in NOTICES.items():
+        time_schema = {}
+        if notice.time_required:
+            time_schema = {vol.Required(notice.time_field): cv.string}
+        elif notice.time_field:
+            time_schema = {
+                vol.Optional(notice.time_field, default="unknown"): cv.string
+            }
         register(
             f"send_{kind}",
             partial(send, notice),
             {
                 **scope_fields,
-                **(
-                    {vol.Optional(notice.time_field, default="unknown"): cv.string}
-                    if notice.time_field
-                    else {}
-                ),
+                **time_schema,
                 vol.Optional("day"): cv.string,
                 vol.Optional("template"): cv.string,
                 vol.Optional("teacher_ids"): [cv.string],

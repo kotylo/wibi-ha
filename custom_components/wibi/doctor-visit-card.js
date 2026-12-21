@@ -76,6 +76,7 @@ class WibiDoctorVisitCard extends HTMLElement {
           <label>Template<select id="kind">
             <option value="doctor_visit">Arzttermin</option>
             <option value="late_pickup">Late pickup</option>
+            <option value="early_pickup">Early pickup</option>
             <option value="sick_day">Krankmeldung</option>
           </select></label>
           <label>Child and class<select id="pupil"></select></label>
@@ -245,7 +246,8 @@ class WibiDoctorVisitCard extends HTMLElement {
       this.setDays(data, day);
       const chooseTime = new Option("Select a time", "");
       chooseTime.disabled = true;
-      this.el.arrival.replaceChildren(chooseTime, new Option("Time unknown", "unknown"),
+      this.unknownTime = new Option("Time unknown", "unknown");
+      this.el.arrival.replaceChildren(chooseTime, this.unknownTime,
         ...data.time_slots.map(slot => new Option(slot, slot)));
       this.el.arrival.value = data.time_slots.includes(time) || time === "unknown" ? time : "";
       this.drawDays();
@@ -392,13 +394,27 @@ class WibiDoctorVisitCard extends HTMLElement {
     this.fadeDays();
   }
 
+  /** Offer "Time unknown" only for notices that can be sent without a time. */
+  offerTimes(notice) {
+    const select = this.el.arrival;
+    if (!notice.time_required) {
+      if (!this.unknownTime.isConnected) select.options[0].after(this.unknownTime);
+      return;
+    }
+    if (select.value === "unknown") select.value = "";
+    this.unknownTime.remove();
+  }
+
   showVariant(translated) {
     const kind = this.el.kind.value;
     const notice = this.notices[kind];
+    this.offerTimes(notice);
     const dated = this.day !== this.days[0].date;
     // Untimed notices such as Krankmeldung have their own wording for tomorrow.
     const tomorrow = this.day === this.days[1]?.date && notice.tomorrow_unknown !== undefined;
-    const timed = Boolean(notice.time_field && this.el.arrival.value && this.el.arrival.value !== "unknown");
+    // A notice that requires a time only has timed wordings, also before the time is chosen.
+    const timed = Boolean(notice.time_required ||
+      (notice.time_field && this.el.arrival.value && this.el.arrival.value !== "unknown"));
     const timing = (tomorrow ? "tomorrow_" : dated ? "date_" : "") + (timed ? "timed" : "unknown");
     const translatedKey = "translated/" + kind;
     if (translated !== undefined) this.store(translatedKey, translated);
@@ -412,7 +428,7 @@ class WibiDoctorVisitCard extends HTMLElement {
     this.required = ["child_name", ...(dated && !tomorrow ? ["day"] : []), ...(timed ? [notice.time_field] : [])];
     this.editor.setFields([...new Set([...this.required, "day", "name", "header", "footer"])]);
     this.el.topic.textContent = notice.topic;
-    this.el.timeLabel.textContent = kind === "late_pickup" ? "Pickup time" : "Arrival at school";
+    this.el.timeLabel.textContent = notice.time_field === "pickup_time" ? "Pickup time" : "Arrival at school";
     this.el.timeField.hidden = !notice.time_field;
     this.el.status.textContent = "";
     this.update();
@@ -463,8 +479,9 @@ class WibiDoctorVisitCard extends HTMLElement {
     const unsaved = this.el.parentName.value.trim() !== (this.parentName ?? "");
     this.el.saveName.disabled = !unsaved;
     this.el.translate.disabled = !this.editor.value.trim() || !this.canTranslate || unsaved;
+    const needsTime = Boolean(notice?.time_required && !this.el.arrival.value);
     const cooling = Date.now() < this.cooldownUntil;
-    this.el.send.disabled = !valid || !this.selected || !this.teacherIds.length || cooling ||
+    this.el.send.disabled = !valid || needsTime || !this.selected || !this.teacherIds.length || cooling ||
       unsaved || (this.reviewed.includes("{name}") && !this.parentName);
     let hint = "";
     if (!this.sent && notice) {
@@ -474,6 +491,7 @@ class WibiDoctorVisitCard extends HTMLElement {
       else if (unexpected.length) hint = "Remove " + unexpected.map(key => "{" + key + "}").join(", ") + " for the selected template and time.";
       else if (!valid) hint = (this.canTranslate ? "Translate the draft or add the required placeholders" : "Add the required placeholders") +
         " (" + required.map(key => "{" + key + "}").join(", ") + ").";
+      else if (needsTime) hint = "Select a time before sending.";
     }
     this.el.sendHint.textContent = hint;
     this.el.sendHint.hidden = !hint;
@@ -501,6 +519,7 @@ class WibiDoctorVisitCard extends HTMLElement {
       this.day = day;
       this.drawDays();
       this.el.kind.value = result.kind;
+      this.offerTimes(this.notices[result.kind]);
       this.el.arrival.value = result.time;
       this.showVariant(result.template);
       return "Translation ready. Review the template, day, time, and message before sending.";

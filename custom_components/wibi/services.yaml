@@ -59,10 +59,10 @@ translate_doctor_visit:
       name: Selected notice type
       selector:
         select:
-          options: ["doctor_visit", "late_pickup", "sick_day"]
+          options: ["doctor_visit", "late_pickup", "early_pickup", "sick_day"]
     time:
       name: Selected time
-      description: For free-text composition, pass a half-hour slot from 08:00 through 17:30 or unknown.
+      description: For free-text composition, pass a half-hour slot from 08:00 through 17:30 or unknown. An early pickup needs a time here or in the draft.
       selector:
         text:
     day:
@@ -121,6 +121,24 @@ send_late_pickup:
     pickup_time:
       name: Pickup time
       selector: *notice_time_selector
+    day: *notice_day
+    pupil_id: *notice_pupil_id
+    class_id: *notice_class_id
+    teacher_ids: *notice_teacher_ids
+    template: *notice_template
+    expected_message: *notice_expected_message
+
+send_early_pickup:
+  name: Send early pickup notice
+  description: Tell the selected child's current teachers that pickup will be earlier than planned. A pickup time is required.
+  fields:
+    pickup_time:
+      name: Pickup time
+      required: true
+      selector:
+        select:
+          mode: dropdown
+          options: ["08:00", "08:30", "09:00", "09:30", "10:00", "10:30", "11:00", "11:30", "12:00", "12:30", "13:00", "13:30", "14:00", "14:30", "15:00", "15:30", "16:00", "16:30", "17:00", "17:30"]
     day: *notice_day
     pupil_id: *notice_pupil_id
     class_id: *notice_class_id

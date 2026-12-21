@@ -45,6 +45,9 @@ async function callWS({service, service_data: data}) {
       time_slots: Array.from({length: 20}, (_, i) =>
         String(8 + (i >> 1)).padStart(2, "0") + (i % 2 ? ":30" : ":00")),
       notices: {doctor_visit: notice("Arzttermin", "arrival_time"), late_pickup: notice("Pickup", "pickup_time"),
+        early_pickup: {topic: "Early", time_field: "pickup_time", time_required: true,
+          timed: "{header}\\n\\n{child_name} early at {pickup_time}.\\n\\n{footer}",
+          date_timed: "{header}\\n\\n{child_name} early on {day} at {pickup_time}.\\n\\n{footer}"},
         sick_day: {topic: "Krankmeldung", time_field: null, unknown: "{header}\\n\\n{child_name} sick today.\\n\\n{footer}",
           tomorrow_unknown: "{header}\\n\\n{child_name} sick tomorrow.\\n\\n{footer}",
           date_unknown: "{header}\\n\\n{child_name} sick on {day}.\\n\\n{footer}"}}}};
@@ -55,11 +58,13 @@ async function callWS({service, service_data: data}) {
     if (failTranslation) throw Error("No translation available");
     if (data.template.startsWith("я можу")) return {response: {kind: "late_pickup", time: "16:30",
       template: "Hallo,\\n\\nich kann {child_name} heute um {pickup_time} Uhr abholen.\\n\\nVielen Dank!"}};
+    if (data.template.startsWith("пізніше")) return {response: {kind: "late_pickup", time: "unknown",
+      template: "Hallo,\\n\\nich hole {child_name} heute später ab.\\n\\nVielen Dank!"}};
     const day = data.template.includes("завтра") ? "2030-05-17" :
       data.template.includes("6 червня") ? "2030-06-06" : data.day;
     return {response: {kind: data.kind, time: data.time, day, template: "Guten Morgen,\\n\\nwegen eines Arzttermins kommt {child_name} am {day} um {arrival_time} Uhr.\\n\\nViele Grüße\\n{name}"}};
   }
-  if (!["send_doctor_visit", "send_late_pickup", "send_sick_day"].includes(service)) throw Error("Unexpected action");
+  if (!["send_doctor_visit", "send_late_pickup", "send_early_pickup", "send_sick_day"].includes(service)) throw Error("Unexpected action");
   sent.push({service, ...data});
   cooldown = 60;
   return {response: {teacher_ids: data.teacher_ids}};
@@ -395,6 +400,53 @@ class DoctorCardTests(unittest.TestCase):
             self.assertTrue(
                 page.evaluate("document.documentElement.scrollWidth <= innerWidth")
             )
+            browser.close()
+
+    def test_early_pickup_needs_a_time(self):
+        with sync_playwright() as playwright:
+            browser, page = open_card(playwright)
+            preview = page.locator("#body")
+            send = page.get_by_role("button", name="Send", exact=True)
+            hint = page.locator("#sendHint")
+            kind = page.get_by_role("combobox", name="Template", exact=True)
+            time = page.get_by_label("Pickup time")
+            unknown = page.locator("#arrival option[value=unknown]")
+            page.get_by_label("Child and class").select_option("1")
+            kind.select_option("late_pickup")
+            time.select_option("unknown")
+            expect(send).to_be_enabled()
+            kind.select_option("early_pickup")
+            expect(unknown).to_have_count(0)
+            expect(time).to_have_value("")
+            expect(send).to_be_disabled()
+            expect(hint).to_have_text("Select a time before sending.")
+            time.select_option("13:30")
+            expect(preview).to_contain_text("Riley early at 13:30.")
+            expect(send).to_be_enabled()
+            page.get_by_role("button", name="Fri", exact=False).first.click()
+            expect(preview).to_contain_text("Riley early on Freitag, 17.05. at 13:30.")
+            page.reload()
+            page.get_by_label("Child and class").select_option("1")
+            expect(kind).to_have_value("early_pickup")
+            expect(time).to_have_value("13:30")
+            expect(unknown).to_have_count(0)
+            # A translation to a late pickup brings "Time unknown" back.
+            page.evaluate("window.failTranslation = false")
+            page.get_by_text("Edit message", exact=True).click()
+            page.get_by_role("textbox", name="Message wording").fill("пізніше заберу")
+            page.get_by_role("button", name="Translate to German").click()
+            expect(kind).to_have_value("late_pickup")
+            expect(time).to_have_value("unknown")
+            expect(page.locator("#arrival option").nth(1)).to_have_text("Time unknown")
+            kind.select_option("early_pickup")
+            time.select_option("12:00")
+            page.once("dialog", lambda dialog: dialog.accept())
+            send.click()
+            expect(page.get_by_role("status")).to_contain_text("Sent to 2")
+            result = page.evaluate("sent[0]")
+            self.assertEqual(result["service"], "send_early_pickup")
+            self.assertEqual(result["pickup_time"], "12:00")
+            self.assertEqual(result["expected_message"], preview.text_content())
             browser.close()
 
     def test_sick_notice_says_today_or_tomorrow(self):

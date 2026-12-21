@@ -97,6 +97,8 @@
           "doctor_date_unknown_template": "Arzttermin · future day, time unknown",
           "pickup_date_template": "Late pickup · future day, time known",
           "pickup_date_unknown_template": "Late pickup · future day, time unknown",
+          "early_pickup_template": "Early pickup · today, time required",
+          "early_pickup_date_template": "Early pickup · future day, time required",
           "sick_template": "Krankmeldung · today",
           "sick_tomorrow_template": "Krankmeldung · tomorrow",
           "sick_date_template": "Krankmeldung · later day"

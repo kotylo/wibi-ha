@@ -12,7 +12,7 @@ The integration authenticates Home Assistant with WiBi's SchoolFox-backed API an
 - `calendar_removals.py` — checked deletion of one future, timed Google occurrence (title and start must match); rejects recurring masters and is a no-op for already removed instances.
 - `calendar_services.py` — optional calendar action registration (snapshot, reminder append, occurrence move and removal) and adapter to Home Assistant's existing Google Calendar connection; serializes WiBi edits.
 - `config_flow.py` — Home Assistant UI setup, notification and school notice options, greeting and closing lists, manual automation-event testing, and reauthentication flows.
-- `notice_templates.py` — dated and undated notice wordings (Krankmeldung also has a tomorrow wording), legacy defaults, school days, time-based greeting and closing selection, and placeholder rendering and validation.
+- `notice_templates.py` — dated and undated notice wordings (Krankmeldung also has a tomorrow wording, early pickup only has timed wordings), legacy defaults, school days, time-based greeting and closing selection, and placeholder rendering and validation.
 - `notice_translation.py` — free-text composition instructions for school dates and arrival estimates, structured response validation, and assembly of the localized greeting, closing and signature (app-supplied or configured German wording stays as {header}/{footer}).
 - `school_free_days.py` — validation, pruning and merging of remembered school-free days (date → note) stored in the config entry; `doctor_services.py` exposes them through `set_school_free_days` and marks them in the picker days.
 - `sick_days.py` — per-child days with a sent Krankmeldung (date → pupil IDs) stored in the config entry; the picker marks them and sends for that child and day are refused.
@@ -26,7 +26,7 @@ The integration authenticates Home Assistant with WiBi's SchoolFox-backed API an
 - `models.py` — message/scope/reply models, a raw topic/content fingerprint for edit detection, plus structured plain-text and Telegram-compatible HTML rendering.
 - `notifications.py` — new-message, edited-message (`changed: true` with the previous topic and text) and incoming-reply event emission, editable YAML test-event validation, and persistent Home Assistant notifications.
 - `sensor.py` — message-count sensor with recent messages in state attributes.
-- `services.yaml` — UI metadata for message retrieval, attachment downloads, acknowledgement, doctor visit, late pickup and sick notices, and optional calendar reminder, move and removal actions.
+- `services.yaml` — UI metadata for message retrieval, attachment downloads, acknowledgement, doctor visit, late pickup, early pickup and sick notices, and optional calendar reminder, move and removal actions.
 - `manifest.json` — Home Assistant integration metadata.
 - `brand/` — local integration icon served by Home Assistant's Brands API.
 - `strings.json` — source UI translations.

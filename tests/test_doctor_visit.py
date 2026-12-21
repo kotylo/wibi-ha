@@ -277,7 +277,7 @@ class DoctorVisitTests(DoctorVisitFixture, unittest.IsolatedAsyncioTestCase):
         notice = (await self.call("get"))["notices"]["sick_day"]
         self.assertIsNone(notice["time_field"])
         self.assertEqual(
-            set(notice) - {"topic", "time_field"},
+            set(notice) - {"topic", "time_field", "time_required"},
             {"unknown", "tomorrow_unknown", "date_unknown"},
         )
         for day, wording in (
@@ -301,6 +301,58 @@ class DoctorVisitTests(DoctorVisitFixture, unittest.IsolatedAsyncioTestCase):
                 day="2030-05-21",
                 template=notice["tomorrow_unknown"],
             )
+
+    async def test_early_pickup_requires_a_time(self):
+        notice = (await self.call("get"))["notices"]["early_pickup"]
+        self.assertTrue(notice["time_required"])
+        self.assertEqual(
+            set(notice) - {"topic", "time_field", "time_required"},
+            {"timed", "date_timed"},
+        )
+        for data in ({}, {"pickup_time": "unknown"}, {"pickup_time": ""}):
+            for extra in ({}, {"template": "{child_name} früher."}):
+                with self.subTest(data=data, extra=extra), self.assertRaises(
+                    (ValueError, actions.vol.Invalid)
+                ):
+                    await self.call(
+                        "send", service_kind="early_pickup", **data, **extra
+                    )
+        self.client.async_send_parent_message.assert_not_awaited()
+        for day, wording in (
+            ("2030-05-16", "heute"),
+            ("2030-05-17", "am Freitag, 17.05."),
+        ):
+            self.clock.return_value += 60
+            await self.call(
+                "send", service_kind="early_pickup", pickup_time="13:30", day=day
+            )
+            payload = self.client.async_send_parent_message.await_args.kwargs
+            self.assertEqual(payload["topic"], "Frühere Abholung")
+            self.assertIn(
+                f"ich möchte Casey {wording} bereits um 13:30 Uhr abholen.",
+                payload["body"],
+            )
+
+    async def test_early_pickup_translation_requires_a_time(self):
+        valid = dict(
+            kind="early_pickup",
+            time="13:30",
+            day="2030-05-16",
+            header="Hallo,",
+            footer="Danke!",
+            template="{header}\n\nich hole {child_name} schon um {pickup_time} Uhr ab.\n\n{footer}",
+        )
+        self.registry.async_call.return_value = {"result": {"text": valid}}
+        result = await self.call(
+            "translate", template="заберу раніше о 13:30", kind="late_pickup"
+        )
+        self.assertEqual((result["kind"], result["time"]), ("early_pickup", "13:30"))
+        untimed = valid["template"].replace("um {pickup_time} Uhr", "früher")
+        self.registry.async_call.return_value = {
+            "result": {"text": {**valid, "time": "unknown", "template": untimed}}
+        }
+        with self.assertRaisesRegex(ValueError, "early pickup needs a time"):
+            await self.call("translate", template="заберу раніше", kind="early_pickup")
 
     async def test_sick_notice_blocks_that_day_for_the_child(self):
         await self.call("send", service_kind="sick_day", day="2030-05-17")

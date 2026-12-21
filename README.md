@@ -13,7 +13,7 @@ WiBi Home Assistant Integration is a custom integration for connecting Home Assi
 - On-demand attachment downloads with local file paths for forwarding PDFs, images, and other files to Telegram.
 - Optional persistent Home Assistant notifications and `wibi_new_message` automation events, normally within five minutes.
 - Explicit message acknowledgement through a Home Assistant action.
-- A dashboard card for Arzttermin and late pickup notices, with dated templates, per-user signatures, teacher selection, and optional translation.
+- A dashboard card for Arzttermin, late and early pickup, and sick notices, with dated templates, per-user signatures, teacher selection, and optional translation.
 - Optional Google Calendar occurrence lookup, confirmed description reminders, and confirmed removal of school runs on school-free days, using the existing Home Assistant Google connection.
 
 ## Setup
@@ -64,9 +64,9 @@ actions:
 
 Replace `YOUR_TELEGRAM_CHAT_ID` with the chat ID accepted by your Telegram bot integration. If your Telegram action does not support a separate `title`, include the topic at the start of `message` instead.
 
-### Send an Arzttermin, late pickup or sick notice
+### Send an Arzttermin, pickup or sick notice
 
-Open **WiBi → Configure → School notices and translation** to edit the wording variants. Arzttermin and late pickup have wording for today or a future school day, with or without a known time. Krankmeldung, for a sick child who will not come to school, has no time and has wording for today, tomorrow, and a later school day. The defaults place `{header}` and `{footer}` around the body.
+Open **WiBi → Configure → School notices and translation** to edit the wording variants. Arzttermin and late pickup have wording for today or a future school day, with or without a known time. Early pickup has wording for today or a future school day and always needs a time. Krankmeldung, for a sick child who will not come to school, has no time and has wording for today, tomorrow, and a later school day. The defaults place `{header}` and `{footer}` around the body.
 
 Open **WiBi → Configure → School notice greetings and closings** to add one phrase per row. Morning is before 11:00, daytime is 11:00 through 16:59, and evening begins at 17:00 on Home Assistant's local clock. Any-time greetings also appear in standard notices. German translation prefers the time-matched list and uses the any-time list when it is empty. WiBi uses the built-in wording when no eligible list has entries.
 
@@ -79,6 +79,8 @@ End a closing with `{name}` to place the parent’s name on the next line. WiBi 
 | Arzttermin | Time unknown | {child_name} wird heute wegen eines Arzttermins später in die Schule kommen. Die genaue Ankunftszeit steht noch nicht fest. |
 | Late pickup | Known pickup | ich kann {child_name} heute erst um {pickup_time} Uhr abholen. |
 | Late pickup | Time unknown | ich werde {child_name} heute später als vereinbart abholen. Die genaue Abholzeit steht noch nicht fest. |
+| Early pickup | Today, time required | ich möchte {child_name} heute bereits um {pickup_time} Uhr abholen. |
+| Early pickup | Future day, time required | ich möchte {child_name} am {day} bereits um {pickup_time} Uhr abholen. |
 | Krankmeldung | Today | {child_name} ist krank und kann heute leider nicht in die Schule kommen. |
 | Krankmeldung | Tomorrow | {child_name} ist krank und kann morgen leider nicht in die Schule kommen. |
 | Krankmeldung | Later day | {child_name} ist krank und kann am {day} leider nicht in die Schule kommen. |
@@ -93,7 +95,7 @@ type: custom:wibi-doctor-visit-card
 
 ![WiBi late pickup notice card](assets/late-pickup-example.png)
 
-Choose the child and class. A single child is selected automatically. The picker shows today and the following six calendar days. Swipe the day row left (or drag it with the mouse) to reveal later weeks, up to 30 days ahead. Weekend dates share a disabled 🌴 tile when adjacent. A new notice defaults to today on weekdays and Monday on weekends. Picking a future weekday uses a dated template, with `{day}` rendered as the local weekday and date. Krankmeldung says **morgen** when tomorrow is picked and hides the time field. Once a Krankmeldung is sent, that day shows a disabled 🤒 tile for the child and no further notice can be sent for the child on that day. Leave the time blank, choose **Time unknown**, or pick a half-hour slot from **08:00** through **17:30**.
+Choose the child and class. A single child is selected automatically. The picker shows today and the following six calendar days. Swipe the day row left (or drag it with the mouse) to reveal later weeks, up to 30 days ahead. Weekend dates share a disabled 🌴 tile when adjacent. A new notice defaults to today on weekdays and Monday on weekends. Picking a future weekday uses a dated template, with `{day}` rendered as the local weekday and date. Krankmeldung says **morgen** when tomorrow is picked and hides the time field. Once a Krankmeldung is sent, that day shows a disabled 🤒 tile for the child and no further notice can be sent for the child on that day. Leave the time blank, choose **Time unknown**, or pick a half-hour slot from **08:00** through **17:30**. **Early pickup** does not offer **Time unknown**, and **Send** stays disabled until you select a time.
 
 School-free days are shown as a disabled 🏖️ tile. They come from `wibi.set_school_free_days`, which the school-notice automation below calls when a notice says there is no school (for example "am 7.12. und 8.12. ist schulfrei"). You can also call it yourself: pass `dates` as a list of `YYYY-MM-DD` dates and an optional `note`, or `school_free: false` to forget them. Notices cannot be sent for those days. The days are stored in the WiBi config entry, and past days are dropped automatically.
 
@@ -121,6 +123,14 @@ data:
   pickup_time: "unknown"
 ```
 
+For an earlier pickup, `pickup_time` is required and `unknown` is rejected:
+
+```yaml
+action: wibi.send_early_pickup
+data:
+  pickup_time: "13:30"
+```
+
 To report a sick child, pass the school day. Today and tomorrow use their own wording:
 
 ```yaml
@@ -129,7 +139,7 @@ data:
   day: "{{ (now() + timedelta(days=1)).date().isoformat() }}"
 ```
 
-Both send actions accept a half-hour slot or `unknown`. Omitting the time also uses the unknown-time wording. An optional `day` in `YYYY-MM-DD` format selects a weekday in the current picker, from today through 30 days ahead.
+The Arzttermin and late pickup actions accept a half-hour slot or `unknown`. Omitting the time also uses the unknown-time wording. An optional `day` in `YYYY-MM-DD` format selects a weekday in the current picker, from today through 30 days ahead.
 
 For multiple children, call `wibi.get_doctor_visit` to list pupils and classes, then pass `pupil_id` and `class_id` to get their teacher IDs. Pass `teacher_ids` to send to a subset. To translate in an automation, call `wibi.translate_doctor_visit` with the source `template`, review the returned `template`, and pass it to the send action. The send action validates the current class and recipients before delivery.
 
