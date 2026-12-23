@@ -31,6 +31,7 @@ from .api import (
     WibiError,
 )
 from .attachments import ATTACHMENT_DIRECTORY, async_download_attachments
+from .blueprints import async_install_blueprints
 from .calendar_services import (
     async_register_calendar_services,
     async_unregister_calendar_services,
@@ -64,6 +65,7 @@ type WibiConfigEntry = ConfigEntry[WibiDataUpdateCoordinator]
 async def async_setup_entry(hass: HomeAssistant, entry: WibiConfigEntry) -> bool:
     """Set up WiBi and validate its persisted authentication token."""
     await async_register_frontend(hass)
+    await async_install_blueprints(hass)
     client = WibiClient(async_get_clientsession(hass), entry.data[CONF_AUTH])
 
     try:

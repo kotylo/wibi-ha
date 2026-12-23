@@ -28,6 +28,7 @@ The integration authenticates Home Assistant with WiBi's SchoolFox-backed API an
 - `sensor.py` — message-count sensor with recent messages in state attributes.
 - `services.yaml` — UI metadata for message retrieval, attachment downloads, acknowledgement, doctor visit, late pickup, early pickup and sick notices, and optional calendar reminder, move and removal actions.
 - `manifest.json` — Home Assistant integration metadata.
+- `blueprints/` — automation blueprints and their installation into the configuration's blueprint folder during setup.
 - `brand/` — local integration icon served by Home Assistant's Brands API.
 - `strings.json` — source UI translations.
 - `translations/` — localized Home Assistant UI strings.
